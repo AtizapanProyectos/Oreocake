@@ -333,7 +333,11 @@ def reporte_crecimiento_sesiones_view(request):
 
     # Satisfacción exclusivamente del periodo. Sin respuestas => N/D, nunca un
     # falso 5.0 ni el histórico como fallback.
-    evals_qs = evaluaciones_filtradas
+    # Los nuevos IPP iniciales no incluyen una encuesta de satisfacción.
+    # Los históricos conservan su inclusión y sus valores originales.
+    evals_qs = evaluaciones_filtradas.filter(
+        Q(version_formulario__isnull=True) | Q(promedio_satisfaccion__isnull=False)
+    )
     total_evaluaciones = evals_qs.count()
     if total_evaluaciones:
         agg_sat = evals_qs.aggregate(

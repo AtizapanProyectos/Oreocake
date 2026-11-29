@@ -383,6 +383,11 @@ class SesionPresencialTests(TestCase):
         self.assertEqual(enviar().status_code, 404)
 
     def test_paciente_presencial_guarda_ipp_en_ambos_modelos_y_reenvio_no_lo_cambia(self):
+        # Este caso cubre seguimiento: la satisfacción corresponde desde la segunda cita.
+        Cita.objects.create(
+            paciente=self.paciente, psicologo=self.psicologo,
+            fecha=self.cita.fecha - timedelta(days=7), hora=self.cita.hora,
+        )
         url = self.url('formulario_previo_meet')
         self.assertRedirects(self.client.get(url), reverse('modulo_informativo'), fetch_redirect_response=False)
         self.client.force_login(self.otro)

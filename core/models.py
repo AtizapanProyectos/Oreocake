@@ -955,6 +955,9 @@ class RespuestaFormularioOrganica(models.Model):
     )
     respuestas = models.JSONField(default=dict, verbose_name="Respuestas del formulario")
     puntaje = models.PositiveSmallIntegerField(default=0, verbose_name="Puntaje calculado")
+    # NULL distingue los históricos: nunca se completa ni recalcula su contenido.
+    version_formulario = models.CharField(max_length=20, null=True, blank=True, editable=False)
+    numero_reactivos_ipp = models.PositiveSmallIntegerField(null=True, blank=True, editable=False)
     fecha_respuesta = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -1017,25 +1020,27 @@ class EvaluacionSesionPaciente(models.Model):
     respuestas_ipp = models.JSONField(default=dict, verbose_name="Respuestas del IPP")
     puntaje_bruto_ipp = models.PositiveSmallIntegerField(default=0, verbose_name="Puntaje Bruto IPP (12-60)")
     ipt = models.FloatField(default=0.0, verbose_name="Índice de Progreso Terapéutico IPT (0-100%)")
+    version_formulario = models.CharField(max_length=20, null=True, blank=True, editable=False)
+    numero_reactivos_ipp = models.PositiveSmallIntegerField(null=True, blank=True, editable=False)
 
     # --- Bloque 2: Evaluación del Servicio HOPE (Escala 1 al 5) ---
     # 1. En general, ¿qué tan satisfecho(a) estás con la atención que has recibido por parte de tu terapeuta?
     satisfaccion_atencion = models.PositiveSmallIntegerField(
-        default=5,
+        null=True, blank=True,
         verbose_name="1. Satisfacción con la atención del terapeuta (1-5)"
     )
     # 2. Mi terapeuta me hace sentir escuchado(a), comprendido(a) y tratado(a) con respeto durante las sesiones.
     sentirse_escuchado_respetado = models.PositiveSmallIntegerField(
-        default=5,
+        null=True, blank=True,
         verbose_name="2. Sentirse escuchado, comprendido y respetado (1-5)"
     )
     # 3. Considero que mi proceso terapéutico me ha ayudado a avanzar hacia los objetivos por los que inicié terapia.
     avance_hacia_objetivos = models.PositiveSmallIntegerField(
-        default=5,
+        null=True, blank=True,
         verbose_name="3. Avance hacia los objetivos de terapia (1-5)"
     )
     promedio_satisfaccion = models.FloatField(
-        default=5.0,
+        null=True, blank=True,
         verbose_name="Promedio de Satisfacción (1-5)"
     )
     comentarios = models.TextField(
@@ -1059,7 +1064,8 @@ class EvaluacionSesionPaciente(models.Model):
             nombre = self.paciente.first_name or self.paciente.username
         except Exception:
             nombre = "Paciente"
-        return f"Evaluación de {nombre} - Cita #{self.cita_id} (IPT: {self.ipt}%, Sat: {self.promedio_satisfaccion}/5)"
+        satisfaccion = f'{self.promedio_satisfaccion}/5' if self.promedio_satisfaccion is not None else 'Sin evaluación'
+        return f"Evaluación de {nombre} - Cita #{self.cita_id} (IPT: {self.ipt}%, Sat: {satisfaccion})"
 
 
 class ContactoVenezuela(models.Model):

@@ -293,6 +293,7 @@
         </div>
         {% endfor %}
 
+        {% if not primera_sesion %}
         <!-- ===================================================================
              SECCIÓN 2: EVALUACIÓN DE TU EXPERIENCIA CON HOPE (SATISFACCIÓN)
              =================================================================== -->
@@ -337,8 +338,8 @@
                     <span class="fo-calif-num">4</span>
                     <span class="fo-calif-txt">Satisfecho</span>
                 </label>
-                <label class="fo-calif-btn seleccionada" data-grupo="sat_1">
-                    <input type="radio" name="sat_1" value="5" checked required>
+                <label class="fo-calif-btn" data-grupo="sat_1">
+                    <input type="radio" name="sat_1" value="5" required>
                     <span class="fo-calif-num">5</span>
                     <span class="fo-calif-txt">Muy satisfecho</span>
                 </label>
@@ -376,8 +377,8 @@
                     <span class="fo-calif-num">4</span>
                     <span class="fo-calif-txt">De acuerdo</span>
                 </label>
-                <label class="fo-calif-btn seleccionada" data-grupo="sat_2">
-                    <input type="radio" name="sat_2" value="5" checked required>
+                <label class="fo-calif-btn" data-grupo="sat_2">
+                    <input type="radio" name="sat_2" value="5" required>
                     <span class="fo-calif-num">5</span>
                     <span class="fo-calif-txt">Total acuerdo</span>
                 </label>
@@ -415,8 +416,8 @@
                     <span class="fo-calif-num">4</span>
                     <span class="fo-calif-txt">Buen avance</span>
                 </label>
-                <label class="fo-calif-btn seleccionada" data-grupo="sat_3">
-                    <input type="radio" name="sat_3" value="5" checked required>
+                <label class="fo-calif-btn" data-grupo="sat_3">
+                    <input type="radio" name="sat_3" value="5" required>
                     <span class="fo-calif-num">5</span>
                     <span class="fo-calif-txt">Gran avance</span>
                 </label>
@@ -428,6 +429,7 @@
             <div class="fo-pregunta" style="font-size: 1rem; margin-bottom: 8px;">¿Hay algo que quieras compartirnos o sugerirnos? <span style="font-weight: 500; color: var(--text-muted); font-size: 13px;">(Opcional)</span></div>
             <textarea name="comentarios_satisfaccion" class="fo-textarea" placeholder="Escribe aquí cualquier mensaje o sugerencia que desees compartir..."></textarea>
         </div>
+        {% endif %}
 
         <button type="submit" class="fo-btn-enviar" id="fo-btn-submit">
             {% if presencial or solo_ipp %}Guardar IPP de la sesión{% else %}Guardar y entrar a mi sesión{% endif %} <i class="fas fa-arrow-right"></i>

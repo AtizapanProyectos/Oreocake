@@ -63,6 +63,8 @@ from django.conf import settings
 
 from .models import *
 from .cuestionario_data import CUESTIONARIO_CLINICO
+from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
+                  es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
 from django.utils import timezone
 from django.utils import timezone as tz
 from django.db.models import Count, Avg, Sum, Min, Max, Prefetch
@@ -3169,7 +3171,9 @@ def detalle_paciente(request, paciente_id):
     
     for r in respuestas_ipp:
         # Usamos tu misma fórmula de IPT (Puntaje bruto - 10 / 40 * 100)
-        ipt = round(((r.puntaje - 10) / 40) * 100)
+        ipt = indice_ipp_nuevo(r)
+        if ipt is None:
+            ipt = round(((r.puntaje - 10) / 40) * 100)
         # Extraemos día y mes para los labels de la gráfica
         ipp_labels.append(r.fecha_respuesta.strftime('%d/%m'))
         ipp_data.append(ipt)
@@ -3204,7 +3208,9 @@ def analizar_grafica_ipp_ajax(request, paciente_id):
         # Armamos un historial de texto para que Groq lo lea
         datos_historial = []
         for i, r in enumerate(respuestas):
-            ipt = round(((r.puntaje - 10) / 40) * 100)
+            ipt = indice_ipp_nuevo(r)
+            if ipt is None:
+                ipt = round(((r.puntaje - 10) / 40) * 100)
             fecha = r.fecha_respuesta.strftime('%d/%m/%Y')
             datos_historial.append(f"Registro {i+1} ({fecha}): {ipt}% de Bienestar")
 
@@ -5363,7 +5369,7 @@ IPP_PUNTAJE_MAX = 60   # 12 reactivos x máximo 5 puntos
 
 
 def _calcular_puntaje_formulario_organico(respuestas_dict):
-    """Suma bruta (10-50), recalculada SIEMPRE en el servidor (nunca se
+    """Suma de los reactivos aplicables, recalculada en el servidor (nunca se
     confía en un puntaje que pudiera venir del navegador)."""
     total = 0
     for pregunta_id, opciones_validas in _OPCIONES_POR_PREGUNTA.items():
@@ -5372,11 +5378,9 @@ def _calcular_puntaje_formulario_organico(respuestas_dict):
     return total
 
 
-def calcular_ipt(puntaje_bruto):
+def calcular_ipt(puntaje_bruto, numero_reactivos=12):
     """IPT = ((Puntaje - min)/(max - min)) * 100, tal como indica el IPP."""
-    return round(
-        ((puntaje_bruto - IPP_PUNTAJE_MIN) / (IPP_PUNTAJE_MAX - IPP_PUNTAJE_MIN)) * 100
-    )
+    return normalizar_ipp(puntaje_bruto, numero_reactivos)
 
 
 def _mensaje_tierno_progreso(ipt_actual, ipt_anterior):
@@ -5480,15 +5484,22 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
         destino_presencial = reverse('panel_generico')
 
     def ya_respondio():
-        if solo_ipp:
-            return (
-                EvaluacionSesionPaciente.objects.filter(cita=cita, paciente=paciente).exclude(respuestas_ipp={}).exists()
-                or RespuestaFormularioOrganica.objects.filter(cita=cita, paciente=paciente).exclude(respuestas={}).exists()
-            )
-        return (
-            EvaluacionSesionPaciente.objects.filter(cita=cita).exists() or
-            RespuestaFormularioOrganica.objects.filter(paciente=paciente, cita=cita).exists()
-        )
+        evaluacion = EvaluacionSesionPaciente.objects.filter(cita=cita, paciente=paciente).first()
+        anterior = RespuestaFormularioOrganica.objects.filter(cita=cita, paciente=paciente).first()
+        # Todo registro histórico queda protegido, incluso si está incompleto.
+        if any(r is not None and r.version_formulario is None for r in (evaluacion, anterior)):
+            return True
+        return evaluacion_completa(evaluacion)
+
+    evaluacion_existente = EvaluacionSesionPaciente.objects.filter(cita=cita, paciente=paciente).first()
+    anterior_existente = RespuestaFormularioOrganica.objects.filter(cita=cita, paciente=paciente).first()
+    version_guardada = next((r.version_formulario for r in (evaluacion_existente, anterior_existente)
+                             if r is not None and r.version_formulario), None)
+    primera_sesion = (version_guardada == VERSION_INICIAL if version_guardada
+                      else es_primera_sesion(cita))
+    preguntas = [p for p in FORMULARIO_ORGANICO_PREGUNTAS
+                 if not primera_sesion or p['id'] in IDS_INICIALES]
+    version_formulario = VERSION_INICIAL if primera_sesion else VERSION_SEGUIMIENTO
 
     def respuesta_guardada():
         return JsonResponse({'status': 'success', 'redirect_url': meet_url or destino_presencial})
@@ -5500,28 +5511,30 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
         return redirect(meet_url)
 
     if request.method == 'POST':
-        # 1. Procesamiento de los 12 reactivos del IPP
+        # 1. Solo los reactivos aplicables; las preguntas ocultas no se puntúan.
         respuestas_dict = {}
-        for pregunta in FORMULARIO_ORGANICO_PREGUNTAS:
+        for pregunta in preguntas:
             valor = request.POST.get(pregunta['id'], '')
             respuestas_dict[pregunta['id']] = valor
 
         if any(valor not in _OPCIONES_POR_PREGUNTA[clave] for clave, valor in respuestas_dict.items()):
-            return JsonResponse({'status': 'error', 'message': 'Responde los 12 reactivos del IPP.'}, status=400)
+            return JsonResponse({'status': 'error', 'message': f'Responde los {len(preguntas)} reactivos del IPP.'}, status=400)
 
         puntaje = _calcular_puntaje_formulario_organico(respuestas_dict)
-        ipt_actual = calcular_ipt(puntaje)
+        ipt_actual = calcular_ipt(puntaje, len(preguntas))
 
         # 2. Procesamiento de la sección de satisfacción (escala 1 a 5)
-        try:
-            sat_1, sat_2, sat_3 = (int(request.POST[campo]) for campo in ('sat_1', 'sat_2', 'sat_3'))
-            if not all(1 <= valor <= 5 for valor in (sat_1, sat_2, sat_3)):
-                raise ValueError
-        except (KeyError, ValueError):
-            return JsonResponse({'status': 'error', 'message': 'Completa las tres respuestas de satisfacción.'}, status=400)
+        sat_1 = sat_2 = sat_3 = promedio_sat = comentarios_sat = None
+        if not primera_sesion:
+            try:
+                sat_1, sat_2, sat_3 = (int(request.POST[campo]) for campo in ('sat_1', 'sat_2', 'sat_3'))
+                if not all(1 <= valor <= 5 for valor in (sat_1, sat_2, sat_3)):
+                    raise ValueError
+            except (KeyError, ValueError):
+                return JsonResponse({'status': 'error', 'message': 'Completa las tres respuestas de satisfacción.'}, status=400)
 
-        promedio_sat = round((sat_1 + sat_2 + sat_3) / 3.0, 2)
-        comentarios_sat = request.POST.get('comentarios_satisfaccion', '').strip()
+            promedio_sat = round((sat_1 + sat_2 + sat_3) / 3.0, 2)
+            comentarios_sat = request.POST.get('comentarios_satisfaccion', '').strip()
 
         # 3. Identificar el tratamiento activo del paciente para esta modalidad
         tratamiento = TratamientoPaciente.objects.filter(
@@ -5544,12 +5557,11 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
                 ).exclude(cita=cita).order_by('-fecha_respuesta').first()
 
                 # Guardado en RespuestaFormularioOrganica para retrocompatibilidad
-                guardar_legacy = (RespuestaFormularioOrganica.objects.update_or_create if solo_ipp
-                                  else RespuestaFormularioOrganica.objects.get_or_create)
-                guardar_legacy(
+                RespuestaFormularioOrganica.objects.update_or_create(
                     paciente=paciente,
                     cita=cita,
-                    defaults={'respuestas': respuestas_dict, 'puntaje': puntaje}
+                    defaults={'respuestas': respuestas_dict, 'puntaje': puntaje,
+                              'version_formulario': version_formulario, 'numero_reactivos_ipp': len(preguntas)}
                 )
 
                 # Guardado en el nuevo modelo con trazabilidad completa
@@ -5563,6 +5575,8 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
                         'respuestas_ipp': respuestas_dict,
                         'puntaje_bruto_ipp': puntaje,
                         'ipt': ipt_actual,
+                        'version_formulario': version_formulario,
+                        'numero_reactivos_ipp': len(preguntas),
                         'satisfaccion_atencion': sat_1,
                         'sentirse_escuchado_respetado': sat_2,
                         'avance_hacia_objetivos': sat_3,
@@ -5583,7 +5597,11 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
             logging.getLogger(__name__).warning('Falló el guardado de IPP para la cita %s (%s)', cita_id, type(error).__name__)
             return JsonResponse({'status': 'error', 'message': 'No se pudo guardar el IPP. Intenta nuevamente.'}, status=500)
 
-        ipt_anterior = calcular_ipt(respuesta_anterior.puntaje) if respuesta_anterior else None
+        ipt_anterior = None
+        if respuesta_anterior:
+            ipt_anterior = indice_ipp_nuevo(respuesta_anterior)
+            if ipt_anterior is None:
+                ipt_anterior = calcular_ipt(respuesta_anterior.puntaje)
         mensaje = _mensaje_tierno_progreso(ipt_actual, ipt_anterior)
 
         return JsonResponse({
@@ -5595,7 +5613,8 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
 
     return render(request, 'formulario_organico.html', {
         'cita': cita,
-        'preguntas': FORMULARIO_ORGANICO_PREGUNTAS,
+        'preguntas': preguntas,
+        'primera_sesion': primera_sesion,
         'escala': ESCALA_IPP,
         'modo_doctor': es_doctor_visita,
         'presencial': presencial,
@@ -6902,7 +6921,10 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
         respuestas_ipp = list(RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
         respuestas_ipp.reverse()
         for i, r in enumerate(respuestas_ipp):
-            evolucion.append({'sesion': i + 1, 'valor': calcular_ipt(r.puntaje) if hasattr(r, 'puntaje') else 0})
+            valor = indice_ipp_nuevo(r)
+            if valor is None:
+                valor = calcular_ipt(r.puntaje) if hasattr(r, 'puntaje') else 0
+            evolucion.append({'sesion': i + 1, 'valor': valor})
         ipp_valor = evolucion[-1]['valor'] if evolucion else 0
         ipp_delta = (evolucion[-1]['valor'] - evolucion[-2]['valor']) if len(evolucion) >= 2 else 0
 
@@ -7134,7 +7156,10 @@ def _construir_datos_checkin_psicologo(paciente, cita=None):
         respuestas_ipp = list(RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
         respuestas_ipp.reverse()
         for i, r in enumerate(respuestas_ipp):
-            evolucion.append({'sesion': i + 1, 'valor': calcular_ipt(r.puntaje) if hasattr(r, 'puntaje') else 0})
+            valor = indice_ipp_nuevo(r)
+            if valor is None:
+                valor = calcular_ipt(r.puntaje) if hasattr(r, 'puntaje') else 0
+            evolucion.append({'sesion': i + 1, 'valor': valor})
         ipp_valor = evolucion[-1]['valor'] if evolucion else 0
         ipp_delta = (evolucion[-1]['valor'] - evolucion[-2]['valor']) if len(evolucion) >= 2 else 0
 

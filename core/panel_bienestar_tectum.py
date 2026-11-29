@@ -22,6 +22,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from core.acceso_bienestar_tectum import requiere_bienestar_tectum
+from core.ipp import indice_ipp_nuevo
 from core.models import Cita, EvaluacionSesionPaciente, HistorialClinico, UsuarioPerfil, RespuestaFormularioOrganica, CuestionarioRegistro
 
 logger = logging.getLogger(__name__)
@@ -760,10 +761,12 @@ def construir_ipp_tectum(anio, mes):
     semanas = defaultdict(list)
     total_periodo = 0
     for r in respuestas:
-        # Fuente real del IPP: escala 12..60 establecida en core.views.calcular_ipt
-        if not (12 <= r.puntaje <= 60):
-            continue
-        indice = round((r.puntaje - 12) * 100 / 48, 1)
+        indice = indice_ipp_nuevo(r, precision=1)
+        if indice is None:
+            # Mantener intacta la interpretación histórica de este panel.
+            if not (12 <= r.puntaje <= 60):
+                continue
+            indice = round((r.puntaje - 12) * 100 / 48, 1)
         por_usuario[r.paciente_id].append((r.cita.fecha, indice))
         if r.cita.fecha.year == anio and r.cita.fecha.month == mes:
             semana = min(5, (r.cita.fecha.day - 1) // 7 + 1)
@@ -790,7 +793,7 @@ def construir_ipp_tectum(anio, mes):
         "evaluaciones": total_periodo, "participantes": len(ultimos),
         "con_cambio": len(cambios), "cambio_medio": promedio(cambios),
         "semanas": [[f"S{i}", promedio(semanas[i]), len(semanas[i])] for i in range(1, 6)],
-        "explicacion": "IPP normalizado de 12 a 60 puntos a escala 0–100. El promedio usa la última evaluación de cada colaborador durante el mes. Los extremos son puntajes, no clasificaciones clínicas."
+        "explicacion": "IPP normalizado a escala 0–100 según los reactivos aplicables (8 en primera vez y 12 en seguimiento). El promedio usa la última evaluación de cada colaborador durante el mes. Los extremos son puntajes, no clasificaciones clínicas."
     }
 
 
