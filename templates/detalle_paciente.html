@@ -920,23 +920,36 @@
         btnObj.disabled = true;
         btnObj.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando con IA...';
 
-        fetch(`/generar-bitacora-meet-ia/${citaId}/`)
-            .then(r => r.json())
+        const cookie = document.cookie.split('; ').find(value => value.startsWith('csrftoken='));
+        const token = (cookie && decodeURIComponent(cookie.slice('csrftoken='.length)))
+            || document.querySelector('[name=csrfmiddlewaretoken]')?.value;
+
+        return fetch(`/generar-bitacora-meet-ia/${citaId}/`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-CSRFToken': token || '', Accept: 'application/json' },
+        })
+            .then(async response => {
+                if (response.redirected) throw new Error('Tu sesión terminó. Inicia sesión y vuelve a intentar.');
+                let data;
+                try { data = await response.json(); }
+                catch (_) { throw new Error(`El servidor no pudo completar la solicitud (HTTP ${response.status}). Intenta de nuevo.`); }
+                if (!response.ok || data.status !== 'success') {
+                    throw new Error(data.message || 'No se pudo solicitar la bitácora. Intenta de nuevo.');
+                }
+                return data;
+            })
             .then(data => {
                 if (data.status === 'success') {
-                    btnObj.innerHTML = '<i class="fas fa-check"></i> ¡Bitácora Creada!';
+                    btnObj.innerHTML = '<i class="fas fa-check"></i> Solicitud enviada';
                     btnObj.style.background = '#10B981';
                     btnObj.style.borderColor = '#10B981';
                     if (result) {
-                        result.innerHTML = `<div style="color: #10b981; font-weight: bold; padding: 12px 0;"><i class="fas fa-check-circle"></i> ${data.message} Recargando página...</div>`;
+                        result.innerHTML = '<div style="color: #10b981; font-weight: bold; padding: 12px 0;"></div>';
+                        result.firstElementChild.textContent = `${data.message} Recargando página...`;
+                        result.style.display = 'block';
                     }
                     setTimeout(() => { window.location.reload(); }, 1500);
-                } else {
-                    btnObj.disabled = false;
-                    btnObj.innerHTML = '<i class="fas fa-wand-magic-sparkles"></i> Reintentar IA';
-                    if (result) {
-                        result.innerHTML = `<div style="color: #ef4444; font-weight: bold; padding: 12px 0;"><i class="fas fa-exclamation-triangle"></i> ${data.message}</div>`;
-                    }
                 }
             })
             .catch(err => {
@@ -944,7 +957,10 @@
                 btnObj.disabled = false;
                 btnObj.innerHTML = '<i class="fas fa-wand-magic-sparkles"></i> Reintentar IA';
                 if (result) {
-                    result.innerHTML = `<div style="color: #ef4444; font-weight: bold; padding: 12px 0;"><i class="fas fa-exclamation-triangle"></i> Error de conexión con el servidor.</div>`;
+                    result.innerHTML = '<div style="color: #ef4444; font-weight: bold; padding: 12px 0;"></div>';
+                    result.firstElementChild.textContent = err instanceof TypeError
+                        ? 'Error de conexión con el servidor. Intenta de nuevo.' : err.message;
+                    result.style.display = 'block';
                 }
             });
     }
