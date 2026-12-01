@@ -3,17 +3,18 @@ import hashlib
 import json
 from datetime import date, datetime, timedelta
 from functools import wraps
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models import Q
+from django.db.models import Min, Q
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
+from . import bloqueos_agenda
 
 from .models import (BloqueoAgendaPsicologo, Cita, CuestionarioRegistro, EventoAuditoria,
                      OperacionAgenda, PagoCitaPayPal, PerfilPsicologo, PlanMensual,
@@ -40,7 +41,9 @@ def autorizado(funcion):
             return respuesta
         except ErrorAgenda as error:
             return JsonResponse({'status': 'error', 'message': error.mensaje}, status=error.codigo)
-        except (ValueError, TypeError, KeyError, ValidationError):
+        except ValidationError as error:
+            return JsonResponse({'status': 'error', 'message': ' '.join(error.messages)}, status=400)
+        except (ValueError, TypeError, KeyError):
             return JsonResponse({'status': 'error', 'message': 'Revisa los datos y vuelve a intentar.'}, status=400)
         except (User.DoesNotExist, Cita.DoesNotExist, PerfilPsicologo.DoesNotExist, BloqueoAgendaPsicologo.DoesNotExist, SincronizacionAgenda.DoesNotExist):
             return JsonResponse({'status': 'error', 'message': 'El registro ya no existe.'}, status=404)
@@ -145,9 +148,16 @@ def config(doctor):
 
 
 def bloque_ficha(bloque):
-    return {'id': bloque.pk, 'psicologo_id': bloque.psicologo_id, 'fecha': str(bloque.fecha),
-            'hora_inicio': bloque.hora_inicio.strftime('%H:%M'), 'hora_fin': bloque.hora_fin.strftime('%H:%M'),
-            'motivo': bloque.motivo, 'activo': bloque.activo}
+    return bloqueos_agenda.ficha(bloque)
+
+
+def bloque_detalle(bloque):
+    grupo = getattr(bloque, '_grupo_bloques', None)
+    if grupo is None:
+        grupo = bloqueos_agenda.miembros(bloque)
+    return {**bloque_ficha(bloque), 'version': version(bloque_ficha(bloque)),
+            'version_grupo': version([bloque_ficha(b) for b in grupo]),
+            'tramos': [bloque_ficha(b) for b in grupo if b.activo]}
 
 
 def precargar(doctores, desde, hasta):
@@ -160,14 +170,20 @@ def precargar(doctores, desde, hasta):
         fecha_inicio__lte=hasta, fecha_fin__gte=desde).prefetch_related('dias_personalizados').order_by('fecha_inicio'))
     festivos = set(DiaFestivo.objects.filter(fecha__range=(desde,hasta)).values_list('fecha', flat=True))
     dias = list(DiaLibrePsicologo.objects.filter(psicologo_id__in=ids, fecha__range=(desde,hasta)))
-    bloqueos = list(BloqueoAgendaPsicologo.objects.filter(psicologo_id__in=ids, fecha__range=(desde,hasta)))
+    bloqueos = list(BloqueoAgendaPsicologo.en_rango(desde,hasta + timedelta(days=1)).filter(psicologo_id__in=ids))
+    grupos = {b.grupo for b in bloqueos if b.grupo}
+    miembros = {}
+    for b in BloqueoAgendaPsicologo.objects.filter(grupo__in=grupos).order_by('pk'):
+        miembros.setdefault(b.grupo, []).append(b)
+    for b in bloqueos:
+        b._grupo_bloques = miembros.get(b.grupo, [b])
     citas = list(Cita.objects.filter(psicologo_id__in=ids, fecha__range=(desde,hasta)).select_related('paciente__perfil'))
     syncs = {t.cita_id:t for t in SincronizacionAgenda.objects.filter(cita_id__in=[c.pk for c in citas]).order_by('pk')}
     covision = _calcular_bloqueos_covision(desde,hasta)
     for doctor in doctores:
         doctor._esquemas_rango = [e for e in esquemas if e.psicologo_id == doctor.pk]
         doctor._agenda_contexto = {'festivos':festivos, 'dias_libres':{d.fecha for d in dias if d.psicologo_id==doctor.pk},
-            'bloqueos':[(b.fecha,b.hora_inicio,b.hora_fin) for b in bloqueos if b.psicologo_id==doctor.pk and b.activo],
+            'bloqueos':[b for b in bloqueos if b.psicologo_id==doctor.pk and b.activo],
             'covision':covision, 'citas':[c for c in citas if c.psicologo_id==doctor.pk]}
         doctor._agenda_bloqueos = [b for b in bloqueos if b.psicologo_id==doctor.pk]
     return syncs
@@ -192,6 +208,9 @@ def datos(request):
         doctores = doctores.filter(pk=int(request.GET['psicologo']))
     doctores = list(doctores)
     syncs = precargar(doctores, desde, hasta)
+    pendientes = set(vigentes(Cita.objects.filter(psicologo_id__in=[d.pk for d in doctores],
+        fecha__range=(desde,hasta), estado__in=['Confirmada','Pendiente'])).values_list('pk', flat=True))
+    ahora = timezone.localtime().replace(tzinfo=None)
     tratamientos = list(TratamientoPaciente.objects.values('paciente_id','tipo_servicio','psicologo_asignado_id','activo'))
     individuales = {t['paciente_id'] for t in tratamientos if t['tipo_servicio']=='individual'}
     heredados = list(UsuarioPerfil.objects.filter(psicologo_asignado_id__in=[d.pk for d in doctores]).exclude(usuario_id__in=individuales).values_list('usuario_id','psicologo_asignado_id'))
@@ -209,6 +228,9 @@ def datos(request):
                      emergencia=getattr(perfil, 'telefono_emergencia', '') or '', version=version(ficha(cita)))
             sync = syncs.get(cita.pk)
             f['sincronizacion'] = {'id': sync.pk, 'estado': sync.estado, 'mensaje': sync.mensaje} if sync else None
+            f['vacaciones_pendientes'] = [b.pk for b in doctor._agenda_bloqueos
+                if b.categoria == 'vacaciones' and cita.pk in pendientes
+                and datetime.combine(cita.fecha,cita.hora) > ahora and b.solapa(cita.fecha,cita.hora)]
             detalle.append(f)
         c = config(doctor)
         libres = {m: slots(doctor, desde, hasta, servicio, m) for m in MODALIDADES
@@ -217,8 +239,8 @@ def datos(request):
                        'version': version(c), 'citas': detalle, 'libres': libres,
                        'carga': carga(doctor, desde),
                        'pacientes_activos': len({t['paciente_id'] for t in tratamientos if t['activo'] and t['psicologo_asignado_id']==doctor.pk} | {u for u,d in heredados if d==doctor.pk and u}),
-                       'bloqueos': [{**bloque_ficha(b), 'version': version(bloque_ficha(b))}
-                                    for b in doctor._agenda_bloqueos if desde<=b.fecha<=hasta]})
+                       'bloqueos': [bloque_detalle(b) for b in doctor._agenda_bloqueos
+                                    if b.fecha<=hasta and (b.fecha_fin or b.fecha)>=desde]})
     return JsonResponse({'status': 'success', 'psicologos': salida, 'desde': str(desde), 'hasta': str(hasta)})
 
 
@@ -461,38 +483,102 @@ def editar_config(request, op, data):
 
 
 def editar_bloqueo(request, op, data):
-    from .views import parsear_hora_flexible
     bloque = None
     if data.get('id'):
         bloque = BloqueoAgendaPsicologo.objects.get(pk=int(data['id']))
     ids = {int(data['psicologo'])} | ({bloque.psicologo_id} if bloque else set())
     docs = bloquear_doctores(ids)
+    anteriores = []
     if bloque:
-        bloque = BloqueoAgendaPsicologo.objects.select_for_update().get(pk=bloque.pk)
-        comprobar_version(data.get('version'), bloque_ficha(bloque))
-    antes = bloque_ficha(bloque) if bloque else None
+        anteriores = list(BloqueoAgendaPsicologo.objects.select_for_update().filter(
+            Q(grupo=bloque.grupo) if bloque.grupo else Q(pk=bloque.pk)).order_by('pk'))
+        bloque = next(b for b in anteriores if b.pk == bloque.pk)
+        if any(b.psicologo_id not in docs for b in anteriores):
+            raise ErrorAgenda('El conjunto cambió de psicólogo. Actualiza la agenda.', 409)
+        if bloque.grupo:
+            comprobar_version(data.get('version_grupo'), [bloque_ficha(b) for b in anteriores])
+        else:
+            comprobar_version(data.get('version'), bloque_ficha(bloque))
+    antes = [bloque_ficha(b) for b in anteriores]
     if op.accion == 'eliminar_bloqueo':
         if bloque is None:
             raise ErrorAgenda('Selecciona el bloqueo a eliminar.')
-        bloque.activo = False
+        for b in anteriores:
+            b.activo = False
+            b.save(update_fields=['activo'])
+        guardados, afectadas = anteriores, []
     else:
-        if bloque is None:
-            bloque = BloqueoAgendaPsicologo()
-        bloque.psicologo = docs[int(data['psicologo'])]
-        bloque.fecha = date.fromisoformat(data['fecha'])
-        bloque.hora_inicio = parsear_hora_flexible(data['hora_inicio'])
-        bloque.hora_fin = parsear_hora_flexible(data['hora_fin'])
-        bloque.motivo = data['motivo'][:150]
-        bloque.activo = True
-        bloque.full_clean()
-        ocupadas = vigentes(Cita.objects.filter(psicologo=bloque.psicologo, fecha=bloque.fecha))
-        conflictos = [str(c.pk) for c in ocupadas if c.hora < bloque.hora_fin and
-                      datetime.combine(c.fecha, c.hora) + timedelta(hours=1) > datetime.combine(bloque.fecha, bloque.hora_inicio)]
-        if conflictos:
-            raise ErrorAgenda('El bloqueo afecta citas/reservas: ' + ', '.join(conflictos) + '. Reagéndalas primero.', 409)
-    bloque.save()
-    auditar(request, op, antes, bloque_ficha(bloque), psicologo_id=bloque.psicologo_id, bloqueo_id=bloque.pk)
-    return bloque_ficha(bloque)
+        preparados = bloqueos_agenda.preparar(data, docs[int(data['psicologo'])])
+        afectadas = bloqueos_agenda.conflictos([b for _, b in preparados], solo_futuras=False)
+        if afectadas and preparados[0][1].categoria != 'vacaciones':
+            raise ErrorAgenda('El bloqueo afecta citas/reservas: ' + ', '.join(str(c.pk) for c in afectadas) + '. Reagéndalas primero.', 409)
+        grupo = bloque.grupo if bloque else None
+        if len(preparados) > 1 and not grupo:
+            grupo = uuid4()
+        anteriores_por_id = {b.pk: b for b in anteriores}
+        solicitados = [int(pk) for pk, _ in preparados if pk is not None]
+        if len(solicitados) != len(set(solicitados)) or not set(solicitados) <= set(anteriores_por_id):
+            raise ErrorAgenda('Una fecha no pertenece a este conjunto. Actualiza la agenda.', 409)
+        def identidad(b):
+            return (b.psicologo_id, b.fecha, b.hora_inicio, b.hora_fin, b.motivo,
+                    (b.fecha_fin or b.fecha) if b.dia_completo else None)
+        # Reutilizar filas permite restaurar fechas retiradas y permutarlas sin
+        # chocar temporalmente con la unicidad histórica, que incluye inactivas.
+        por_identidad = {identidad(b): b.pk for b in anteriores}
+        destinos = [por_identidad.get(identidad(b)) for _, b in preparados]
+        reservados = {pk for pk in destinos if pk is not None}
+        if len(reservados) != sum(pk is not None for pk in destinos):
+            raise ErrorAgenda('Hay horarios duplicados en el conjunto.')
+        usados, guardados = set(), []
+        for indice, (pk, nuevo) in enumerate(preparados):
+            if pk is None and len(preparados) == 1 and bloque and not bloque.grupo:
+                pk = bloque.pk
+            pk = destinos[indice] or (int(pk) if pk is not None and int(pk) not in reservados else None)
+            if pk is not None:
+                nuevo.pk = pk
+                nuevo._state.adding = False
+                usados.add(pk)
+            nuevo.grupo = grupo
+            nuevo.full_clean()
+            nuevo.save()
+            guardados.append(nuevo)
+        for anterior in anteriores:
+            if anterior.pk not in usados:
+                anterior.activo = False
+                anterior.save(update_fields=['activo'])
+        bloque = guardados[0]
+        afectadas = bloqueos_agenda.conflictos(guardados)
+    despues = [bloque_ficha(b) for b in bloqueos_agenda.miembros(bloque)]
+    auditar(request, op, antes, despues,
+            psicologo_id=bloque.psicologo_id, bloqueo_id=bloque.pk,
+            citas_pendientes=[c.pk for c in afectadas])
+    return {**bloque_detalle(bloque), 'citas_pendientes': [bloqueos_agenda.cita_ficha(c) for c in afectadas]}
+
+
+@autorizado
+@require_GET
+def bloqueos(request):
+    desde, hasta = rango(request.GET, 366)
+    qs = BloqueoAgendaPsicologo.en_rango(desde, hasta).filter(psicologo_id=int(request.GET['psicologo']), activo=True)
+    lideres = qs.filter(grupo__isnull=False).order_by().values('grupo').annotate(primero=Min('pk')).values('primero')
+    qs = qs.filter(Q(grupo__isnull=True) | Q(pk__in=lideres))
+    pagina = max(1, int(request.GET.get('pagina', 1)))
+    total = qs.count()
+    registros = list(qs[(pagina-1)*25:pagina*25])
+    return JsonResponse({'status': 'success', 'bloqueos': [bloque_detalle(b) for b in registros],
+                         'pagina': pagina, 'hay_mas': pagina*25 < total})
+
+
+@autorizado
+@require_POST
+def previsualizar_bloqueo(request):
+    data = json.loads(request.body)
+    if not isinstance(data, dict):
+        raise ErrorAgenda('La solicitud debe contener un objeto JSON.')
+    doctor = PerfilPsicologo.objects.get(pk=int(data['psicologo']))
+    preparados = bloqueos_agenda.preparar(data, doctor)
+    citas = bloqueos_agenda.conflictos([b for _, b in preparados])
+    return JsonResponse({'status': 'success', 'citas_pendientes': [bloqueos_agenda.cita_ficha(c) for c in citas]})
 
 
 @autorizado

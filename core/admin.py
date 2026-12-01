@@ -3,6 +3,9 @@ from django.contrib import admin
 from django.utils import timezone
 from import_export.admin import ImportExportModelAdmin
 from django.db.models import Count, Q
+from django.db import transaction
+from django.core.exceptions import ValidationError
+from . import bloqueos_agenda
 from .models import *
 from . import admin_donaciones  # Registro de consulta y exportación de donativos.
 
@@ -279,15 +282,90 @@ class EncuestaFinalRespuestaAdmin(ImportExportModelAdmin):
 # ==========================================
 # 🔥 NUEVO: REGLAS DE CO-VISIÓN (bloqueo quincenal)
 # ==========================================
+class BloqueoAgendaForm(forms.ModelForm):
+    version_actual = forms.CharField(widget=forms.HiddenInput, required=False)
+
+    class Meta:
+        model = BloqueoAgendaPsicologo
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            from .agenda_recepcion import version
+            self.fields['version_actual'].initial = version(bloqueos_agenda.ficha(self.instance))
+
+    def clean(self):
+        datos = super().clean()
+        from .agenda_recepcion import version
+        if self.instance.pk and datos.get('version_actual') != version(bloqueos_agenda.ficha(self.instance)):
+            raise ValidationError('El bloqueo cambió. Vuelve a abrirlo antes de guardar.')
+        if self.instance.grupo and datos.get('psicologo') and datos['psicologo'].pk != self.instance.psicologo_id:
+            raise ValidationError('Cambia el psicólogo del conjunto completo desde la agenda de recepción.')
+        if datos.get('psicologo') and datos.get('fecha'):
+            valores = {f: datos.get(f) for f in ('psicologo','fecha','fecha_fin','dia_completo','hora_inicio','hora_fin','categoria','motivo','activo')}
+            candidato = BloqueoAgendaPsicologo(**valores)
+            candidato.clean()
+            if candidato.activo and candidato.categoria != 'vacaciones' and bloqueos_agenda.conflictos([candidato], solo_futuras=False):
+                raise ValidationError('El bloqueo afecta citas o reservas. Reagéndalas primero; las vacaciones sí permiten guardarlas como pendientes.')
+        return datos
+
+
 @admin.register(BloqueoAgendaPsicologo)
 class BloqueoAgendaPsicologoAdmin(admin.ModelAdmin):
-    list_display = ('psicologo', 'fecha', 'hora_inicio', 'hora_fin', 'motivo', 'activo')
-    list_filter = ('activo', 'fecha', 'psicologo')
+    form = BloqueoAgendaForm
+    list_display = ('psicologo', 'categoria', 'fecha', 'fecha_fin', 'dia_completo', 'hora_inicio', 'hora_fin', 'motivo', 'activo')
+    list_filter = ('categoria', 'activo', 'dia_completo', 'fecha', 'psicologo')
     search_fields = ('psicologo__usuario__username', 'psicologo__usuario__email', 'motivo')
     list_select_related = ('psicologo__usuario',)
-    list_editable = ('activo',)
+    readonly_fields = ('grupo',)
+    actions = ('desactivar_conjuntos',)
     date_hierarchy = 'fecha'
     autocomplete_fields = ('psicologo',)
+
+    def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        if request.method != 'POST':
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        with transaction.atomic():
+            ids = set()
+            if object_id and str(object_id).isdigit():
+                ids.update(BloqueoAgendaPsicologo.objects.filter(pk=object_id).values_list('psicologo_id', flat=True))
+            if request.POST.get('psicologo', '').isdigit():
+                ids.add(int(request.POST['psicologo']))
+            list(PerfilPsicologo.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
+            return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def save_model(self, request, obj, form, change):
+        anterior = BloqueoAgendaPsicologo.objects.filter(pk=obj.pk).first() if change else None
+        antes = bloqueos_agenda.ficha(anterior) if anterior else None
+        super().save_model(request, obj, form, change)
+        EventoAuditoria.objects.create(usuario=request.user, accion='agenda.admin_bloqueo', detalles={
+            'psicologo_id': obj.psicologo_id, 'bloqueo_id': obj.pk, 'antes': antes,
+            'despues': bloqueos_agenda.ficha(obj), 'motivo': obj.motivo})
+        if obj.categoria == 'vacaciones' and obj.activo:
+            pendientes = bloqueos_agenda.conflictos([obj])
+            if pendientes:
+                self.message_user(request, f'Vacaciones guardadas. Hay {len(pendientes)} citas o reservas pendientes de resolver desde recepción.', level='WARNING')
+
+    @admin.action(description='Desactivar los periodos y sus conjuntos completos')
+    def desactivar_conjuntos(self, request, queryset):
+        referencias = list(queryset.values('pk', 'psicologo_id', 'grupo'))
+        grupos = {r['grupo'] for r in referencias if r['grupo']}
+        with transaction.atomic():
+            objetivo = BloqueoAgendaPsicologo.objects.filter(Q(pk__in=[r['pk'] for r in referencias]) | Q(grupo__in=grupos))
+            ids = list(objetivo.values_list('psicologo_id', flat=True))
+            list(PerfilPsicologo.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
+            for bloque in objetivo.select_for_update().order_by('pk'):
+                antes = bloqueos_agenda.ficha(bloque)
+                bloque.activo = False
+                bloque.save(update_fields=['activo'])
+                EventoAuditoria.objects.create(usuario=request.user, accion='agenda.admin_desactivar_bloqueo', detalles={
+                    'psicologo_id': bloque.psicologo_id, 'bloqueo_id': bloque.pk,
+                    'antes': antes, 'despues': bloqueos_agenda.ficha(bloque), 'motivo': 'Desactivación administrativa'})
+        self.message_user(request, 'Periodos desactivados; se conserva su historial.')
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ReglaCoVision)

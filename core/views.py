@@ -489,11 +489,11 @@ def obtener_slots_psicologo(psicologo, fecha_inicio, fecha_fin, tipo_sesion="ind
     # miércoles 7:00 pm, dura 1.5 h (bloquea los slots de 1 h que se solapen).
     bloqueos_globales = contexto['covision'] if contexto is not None else _calcular_bloqueos_covision(fecha_inicio, fecha_fin)
     bloqueos_individuales = {}
-    bloqueos_bd = contexto['bloqueos'] if contexto is not None else BloqueoAgendaPsicologo.objects.filter(
-        psicologo=psicologo, activo=True, fecha__range=(fecha_inicio, fecha_fin),
-    ).values_list('fecha', 'hora_inicio', 'hora_fin')
-    for fecha_bloqueo, inicio, fin in bloqueos_bd:
-        bloqueos_individuales.setdefault(fecha_bloqueo, []).append((inicio, fin))
+    bloqueos_bd = contexto['bloqueos'] if contexto is not None else BloqueoAgendaPsicologo.en_rango(
+        fecha_inicio, fecha_fin + timedelta(days=1)).filter(psicologo=psicologo, activo=True)
+    for bloqueo in bloqueos_bd:
+        for inicio, fin in bloqueo.ventanas(fecha_inicio, fecha_fin + timedelta(days=1)):
+            bloqueos_individuales.setdefault(inicio.date(), []).append((inicio, fin))
 
     while dia_actual <= fecha_fin and dias_procesados < max_iteraciones:
         esquema = _esquema_del_dia(dia_actual)
@@ -534,10 +534,12 @@ def obtener_slots_psicologo(psicologo, fecha_inicio, fecha_fin, tipo_sesion="ind
                 # 🔥 NUEVO: Verificamos si la fecha y hora actuales están en la lista de bloqueos
                 es_bloqueado_global = (dia_actual, hora_slot) in bloqueos_globales
                 fin_slot = slot_actual + timedelta(hours=1)
+                intervalos = bloqueos_individuales.get(dia_actual, [])
+                if fin_slot.date() != dia_actual:
+                    intervalos = intervalos + bloqueos_individuales.get(fin_slot.date(), [])
                 es_bloqueado_individual = any(
-                    slot_actual < datetime.combine(dia_actual, fin)
-                    and fin_slot > datetime.combine(dia_actual, inicio)
-                    for inicio, fin in bloqueos_individuales.get(dia_actual, [])
+                    slot_actual < fin and fin_slot > inicio
+                    for inicio, fin in intervalos
                 )
 
                 # 🔥 MODIFICADO: Agregamos "not es_bloqueado_global" a la condición
@@ -2868,17 +2870,20 @@ def panel_doctor(request):
 
     # Representación visual de los bloqueos existentes; no crea citas ni eventos en BD.
     for bloqueo in BloqueoAgendaPsicologo.objects.filter(psicologo=psicologo, activo=True):
-        eventos_calendario.append({
-            'id': f'bloqueo-agenda-{bloqueo.pk}',
-            'title': '🍃 Co-Visión' if bloqueo.motivo.startswith('Co-Visión') else f'🍃 {bloqueo.motivo}',
-            'start': f'{bloqueo.fecha.isoformat()}T{bloqueo.hora_inicio:%H:%M:%S}',
-            'end': f'{bloqueo.fecha.isoformat()}T{bloqueo.hora_fin:%H:%M:%S}',
-            'backgroundColor': '#27864A',
-            'borderColor': '#27864A',
-            'textColor': '#FFFFFF',
-            'display': 'block',
-            'extendedProps': {'tipo': 'bloqueo_agenda', 'motivo': bloqueo.motivo},
-        })
+        # Un periodo con franja diaria se representa como ocurrencias diarias.
+        # Los días completos usan el fin exclusivo que espera FullCalendar.
+        if bloqueo.dia_completo:
+            ocurrencias = [(bloqueo.fecha.isoformat(), ((bloqueo.fecha_fin or bloqueo.fecha) + timedelta(days=1)).isoformat())]
+        else:
+            ocurrencias = [(a.isoformat(), b.isoformat()) for a, b in bloqueo.ventanas(bloqueo.fecha, bloqueo.fecha_fin or bloqueo.fecha)]
+        for indice, (inicio_bloqueo, fin_bloqueo) in enumerate(ocurrencias):
+            eventos_calendario.append({
+                'id': f'bloqueo-agenda-{bloqueo.pk}' + (f'-{indice}' if indice else ''),
+                'title': 'Vacaciones' if bloqueo.categoria == 'vacaciones' else ('🍃 Co-Visión' if bloqueo.motivo.startswith('Co-Visión') else f'🍃 {bloqueo.motivo}'),
+                'start': inicio_bloqueo, 'end': fin_bloqueo, 'allDay': bloqueo.dia_completo,
+                'backgroundColor': '#27864A', 'borderColor': '#27864A', 'textColor': '#FFFFFF',
+                'extendedProps': {'tipo': 'bloqueo_agenda', 'motivo': bloqueo.motivo},
+            })
 
     return render(request, 'panel_doctor.html', {
         'psicologo': psicologo,

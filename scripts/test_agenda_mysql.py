@@ -14,12 +14,16 @@ settings.DATABASES = {'default': {
     'ENGINE': 'django.db.backends.mysql', 'HOST': '127.0.0.1',
     'PORT': os.environ.get('HOPE_MYSQL_TEST_PORT', '3307'),
     'NAME': 'hope_agenda_aislado',
-    'USER': os.environ['HOPE_MYSQL_TEST_USER'], 'PASSWORD': os.environ['HOPE_MYSQL_TEST_PASSWORD'],
+    'USER': os.environ['HOPE_MYSQL_TEST_USER'], 'PASSWORD': os.environ.get('HOPE_MYSQL_TEST_PASSWORD', ''),
     'TEST': {'NAME': 'test_hope_agenda_aislado'},
-    'OPTIONS': {'charset': 'utf8mb4'},
+    'OPTIONS': {'charset': 'utf8mb4', 'connect_timeout': 5},
 }}
 
 import django
 django.setup()
+from django.apps import apps
+# Crear todas las tablas antes de añadir FKs: core sin migraciones referencia auth.
+settings.MIGRATION_MODULES = {app.label: None for app in apps.get_app_configs()}
 from django.core.management import call_command
-call_command('test', 'core.test_agenda_recepcion', interactive=False)
+call_command('test', 'core.test_agenda_recepcion', 'core.test_vacaciones_agenda',
+             'core.test_covisiones', interactive=False)

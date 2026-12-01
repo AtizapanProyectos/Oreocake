@@ -1,5 +1,5 @@
 import calendar
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 from django.db import models
@@ -560,8 +560,12 @@ class BloqueoAgendaPsicologo(models.Model):
         PerfilPsicologo, on_delete=models.CASCADE, related_name='bloqueos_agenda',
     )
     fecha = models.DateField(db_index=True)
-    hora_inicio = models.TimeField()
-    hora_fin = models.TimeField()
+    fecha_fin = models.DateField(null=True, blank=True, help_text='Último día incluido; vacío indica una sola fecha.')
+    dia_completo = models.BooleanField(default=False)
+    categoria = models.CharField(max_length=12, choices=[('bloqueo', 'Bloqueo'), ('vacaciones', 'Vacaciones')], default='bloqueo')
+    grupo = models.UUIDField(null=True, blank=True, db_index=True, editable=False)
+    hora_inicio = models.TimeField(null=True, blank=True)
+    hora_fin = models.TimeField(null=True, blank=True)
     motivo = models.CharField(max_length=150)
     activo = models.BooleanField(default=True)
 
@@ -570,16 +574,45 @@ class BloqueoAgendaPsicologo(models.Model):
         verbose_name = 'Bloqueo de agenda por psicólogo'
         verbose_name_plural = 'Bloqueos de agenda por psicólogo'
         constraints = [
-            models.CheckConstraint(condition=models.Q(hora_fin__gt=models.F('hora_inicio')), name='bloqueo_agenda_fin_posterior'),
+            models.CheckConstraint(condition=(models.Q(dia_completo=True, hora_inicio__isnull=True, hora_fin__isnull=True) | models.Q(dia_completo=False, hora_inicio__isnull=False, hora_fin__isnull=False, hora_fin__gt=models.F('hora_inicio'))), name='bloqueo_agenda_horas_validas'),
+            models.CheckConstraint(condition=models.Q(fecha_fin__isnull=True) | models.Q(fecha_fin__gte=models.F('fecha')), name='bloqueo_agenda_fechas_validas'),
             models.UniqueConstraint(fields=['psicologo', 'fecha', 'hora_inicio', 'hora_fin', 'motivo'], name='bloqueo_agenda_unico'),
         ]
 
     def clean(self):
-        if self.hora_inicio and self.hora_fin and self.hora_fin <= self.hora_inicio:
+        if self.fecha and self.fecha_fin and self.fecha_fin < self.fecha:
+            raise ValidationError({'fecha_fin': 'La fecha final no puede ser anterior al inicio.'})
+        if self.dia_completo:
+            self.hora_inicio = self.hora_fin = None
+        elif not self.hora_inicio or not self.hora_fin:
+            raise ValidationError('Indica ambas horas o selecciona día completo.')
+        elif self.hora_fin <= self.hora_inicio:
             raise ValidationError({'hora_fin': 'El fin debe ser posterior al inicio, dentro del mismo día.'})
 
+    @classmethod
+    def en_rango(cls, desde, hasta):
+        return cls.objects.filter(fecha__lte=hasta).filter(
+            models.Q(fecha_fin__gte=desde) | models.Q(fecha_fin__isnull=True, fecha__gte=desde))
+
+    def ventanas(self, desde, hasta):
+        """Intervalos semiabiertos, recortados a la consulta; nunca usa 23:59 como fin."""
+        dia = max(self.fecha, desde)
+        ultimo = min(self.fecha_fin or self.fecha, hasta)
+        while dia <= ultimo:
+            inicio = datetime.combine(dia, time.min if self.dia_completo else self.hora_inicio)
+            fin = datetime.combine(dia + timedelta(days=1), time.min) if self.dia_completo else datetime.combine(dia, self.hora_fin)
+            yield inicio, fin
+            dia += timedelta(days=1)
+
+    def solapa(self, fecha, hora):
+        inicio = datetime.combine(fecha, hora)
+        fin = inicio + timedelta(hours=1)
+        return self.activo and any(inicio < b and fin > a for a, b in self.ventanas(fecha, fin.date()))
+
     def __str__(self):
-        return f'{self.psicologo} · {self.fecha} · {self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}'
+        fechas = str(self.fecha) + (f'–{self.fecha_fin}' if self.fecha_fin else '')
+        horas = 'Día completo' if self.dia_completo else f'{self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}'
+        return f'{self.psicologo} · {fechas} · {horas}'
 
 
 class ReglaCoVision(models.Model):

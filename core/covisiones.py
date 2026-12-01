@@ -49,8 +49,7 @@ def reglas_globales_anteriores():
 
 def citas_en_conflicto(bloqueo):
     """Citas de una hora que se solapan; conserva también reservas pendientes."""
-    desde = (bloqueo.hora_inicio.hour * 60 + bloqueo.hora_inicio.minute) - 60
     candidatas = Cita.objects.filter(
-        psicologo_id=bloqueo.psicologo_id, fecha=bloqueo.fecha, hora__lt=bloqueo.hora_fin,
+        psicologo_id=bloqueo.psicologo_id, fecha__range=(bloqueo.fecha, bloqueo.fecha_fin or bloqueo.fecha),
     ).exclude(estado__in=['Cancelada', 'No asistió'])
-    return [c for c in candidatas if c.hora.hour * 60 + c.hora.minute > desde]
+    return [c for c in candidatas if bloqueo.solapa(c.fecha, c.hora)]
