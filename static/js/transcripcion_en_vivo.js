@@ -11,9 +11,12 @@
         const estadoGuardado = panel.querySelector('[data-vivo-guardado]');
         const guardar = panel.querySelector('[data-vivo-guardar]');
         const restaurar = panel.querySelector('[data-vivo-restaurar]');
+        const desdeAudio = panel.querySelector('[data-vivo-audio]');
+        let recuperandoAudio = false, continuarAudio = false;
         restaurar.hidden = box.dataset.guardada !== '1';
+        desdeAudio.hidden = !version;
         let cola=[], enviando=false, numero=0, esperandoUltimo=false;
-        let textoGuardado='', guardados=Promise.resolve(true), guardadoManual=false;
+        let textoGuardado='', guardados=Promise.resolve(true), guardadoManual=false, revision;
         function estadoPersistencia(mensaje, tipo) {
             estadoGuardado.textContent = mensaje;
             estadoGuardado.dataset.estado = tipo;
@@ -23,6 +26,7 @@
             guardar.disabled = ocupado || grabando || guardadoManual;
             restaurar.disabled = ocupado || grabando || esperandoUltimo || enviando || cola.length > 0
                 || texto.value.trim() !== textoGuardado;
+            desdeAudio.disabled = !recuperandoAudio && (ocupado || grabando || esperandoUltimo || enviando || !version);
         }
         function guardarTexto(manual = false) {
             const actual = texto.value.trim(), origen = version;
@@ -42,8 +46,10 @@
                 estadoPersistencia('Guardando transcripción…', 'cargando');
                 try {
                     if (actual.length > 500000) throw Error('La transcripción supera el límite de 500.000 caracteres.');
-                    await enviar({accion:'guardar', transcripcion:actual}, origen);
+                    const datos = await enviar({accion:'guardar', transcripcion:actual,
+                        ...(revision ? {revision} : {})}, origen);
                     if (origen !== version) return false;
+                    revision = datos.revision;
                     textoGuardado = actual;
                     estadoPersistencia('Transcripción guardada en el expediente.', 'listo');
                     return true;
@@ -127,14 +133,49 @@
                 if(recorder && recorder.state!=='inactive') recorder.stop(); texto.readOnly=false;},
             guardado(data){
                 version=data.version_audio||'';
+                revision = undefined;
                 restaurar.hidden = !version;
+                desdeAudio.hidden = !version;
                 actualizarAcciones();
                 if (texto.value.trim()) guardarTexto();
             },
             limpiar(){
                 version=''; texto.value=''; textoGuardado='';
+                revision = undefined;
                 estadoPersistencia('', '');
                 actualizarAcciones();
+            }
+        };
+        desdeAudio.onclick = async () => {
+            if (recuperandoAudio) { continuarAudio = false; desdeAudio.disabled = true; return; }
+            if (texto.value.trim() !== textoGuardado) {
+                mensaje('Guarda o descarga tus cambios antes de transcribir el audio guardado.', 'error'); return;
+            }
+            ocupado = recuperandoAudio = continuarAudio = true;
+            actualizarAcciones(); texto.readOnly = true;
+            desdeAudio.textContent = 'Pausar transcripción';
+            box.querySelector('.gsn-rec-start').disabled = true;
+            box.querySelector('.gsn-rec-archivo').disabled = true;
+            try {
+                const datos = await window.HopeAudioGuardado(box.dataset.urlAudioTexto, version,
+                    t => mensaje(t, 'cargando'), () => continuarAudio);
+                if (datos.pausada) { mensaje('Transcripción pausada. Pulsa Transcribir audio guardado para continuar.', 'pendiente'); return; }
+                texto.value = datos.transcripcion;
+                revision = datos.revision;
+                textoGuardado = datos.guardada ? texto.value.trim() : '';
+                // El audio completo recupera también los fragmentos fallidos de la pestaña.
+                cola = [];
+                panel.querySelector('[data-vivo-revisado]').checked = false;
+                estadoPersistencia(datos.guardada ? 'Transcripción guardada en el expediente.' : 'Texto recuperado. Revísalo y pulsa Guardar transcripción.', datos.guardada ? 'listo' : 'pendiente');
+                mensaje('Audio transcrito. Revisa el texto antes de generar notas.', 'listo');
+            } catch (error) {
+                mensaje(error.name === 'TimeoutError' ? 'Este paso tardó demasiado. Puedes reintentar; los pasos confirmados se conservan.' : error.message, 'error');
+            } finally {
+                ocupado = recuperandoAudio = continuarAudio = false;
+                desdeAudio.textContent = 'Transcribir audio guardado';
+                texto.readOnly = false; actualizarAcciones();
+                box.querySelector('.gsn-rec-start').disabled = false;
+                box.querySelector('.gsn-rec-archivo').disabled = false;
             }
         };
         panel.querySelector('[data-vivo-descargar]').onclick = () => {

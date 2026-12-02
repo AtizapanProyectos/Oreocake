@@ -1,4 +1,4 @@
-<section class="analisis-grabacion" data-url="{% url 'notas_texto_grabacion' cita.id %}" data-cita="{{ cita.id }}">
+<section class="analisis-grabacion" data-url="{% url 'notas_texto_grabacion' cita.id %}" data-audio-url="{% url 'transcribir_audio_guardado' cita.id %}" data-cita="{{ cita.id }}">
     <div class="archivo-acciones">
         <button type="button" class="analisis-generar" data-texto-abrir>Ver transcripción</button>
         <button type="button" class="analisis-generar" data-texto-abrir>Generar notas con este texto</button>
@@ -13,6 +13,7 @@
         <textarea id="texto-sesion-{{ cita.id }}" data-texto-contenido rows="14" maxlength="500000"
                   placeholder="Pega aquí la transcripción de esta sesión." disabled></textarea>
         <div class="archivo-acciones">
+            <button type="button" class="analisis-revisar" data-texto-audio disabled>Transcribir audio guardado</button>
             <button type="button" class="analisis-revisar" data-texto-guardar disabled>Guardar transcripción</button>
             <a class="analisis-revisar" href="{% url 'descargar_transcripcion_presencial' cita.id %}">Descargar texto guardado</a>
         </div>

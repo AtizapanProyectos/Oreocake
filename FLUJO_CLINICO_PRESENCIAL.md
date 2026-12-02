@@ -2,7 +2,7 @@
 
 ## Transcripción progresiva mediante Django y Groq
 
-La grabadora conserva un MediaRecorder para el audio completo y otro para fragmentos independientes de aproximadamente 20 segundos. Django autoriza cada petición con sesión y CSRF, limita cada fragmento a 8 MB y llama a `whisper-large-v3-turbo` con la clave del servidor. No usa SpeechRecognition, paquetes de idiomas, FFmpeg ni un consumidor de transcripción local.
+La grabadora conserva un MediaRecorder para el audio completo y otro para fragmentos independientes de aproximadamente 20 segundos. Django autoriza cada petición con sesión y CSRF, limita cada fragmento a 8 MB y llama a `whisper-large-v3-turbo` con la clave del servidor. No usa SpeechRecognition ni modelos de transcripción locales. La recuperación de audios archivados utiliza FFmpeg únicamente para extraer fragmentos.
 
 Los fragmentos se envían secuencialmente; un fallo conserva el fragmento y bloquea los posteriores hasta reintentar. El audio completo sigue grabándose. El medidor usa Web Audio. El texto es revisable antes de generar las notas con el endpoint existente. No se sobrescriben las notas manuales. Mantén la página abierta hasta ver «Transcripción guardada en el expediente». Si falla el guardado, puedes reintentar o descargar el texto. Los límites del proveedor y la conexión pueden retrasar el texto. Los cortes entre fragmentos pueden afectar palabras en los límites; la revisión clínica sigue siendo necesaria.
 
@@ -26,6 +26,26 @@ Requiere GROQ_API_KEY para transcribir y almacenamiento privado de audio. Aplica
 | IPP presencial en HOPE, TECTUM o Beneficios | `sesion-previa/<id>/` → `formulario_previo_meet` → `formulario_organico.html`. El paciente titular inicia sesión. También puede registrarlo el terapeuta asignado. | Guarda IPP y satisfacción en `RespuestaFormularioOrganica` y `EvaluacionSesionPaciente` dentro de una transacción. Confirma en la misma página y ofrece volver al panel. Un reenvío conserva la primera respuesta. |
 
 ## Activación
+
+### Recuperación de audios y bloqueo de la web (2/12/2026)
+
+- El panel del doctor y el expediente ofrecen **Transcribir audio guardado**. Cada petición procesa hasta un minuto: FFmpeg tiene un límite de 10 s y Groq de 20 s, sin reintentos del SDK. El navegador deja 4 s entre pasos y permite pausar. Cerrar la página detiene el encadenamiento después del paso en curso; se continúa con el mismo botón. No se ejecuta una transcripción completa dentro de una sola petición.
+- El avance se conserva en `GrabacionSesion.notas_generadas['_transcripcion_audio']`, vinculado al nombre único del audio. Se usan los campos existentes; este cambio no necesita migraciones. Una reserva de 60 s impide pasos simultáneos de la misma grabación y permite recuperar ejecuciones interrumpidas. Las llamadas a FFmpeg y Groq ocurren fuera de los bloqueos de base de datos.
+- Al terminar, guarda el texto si la grabación no tenía una transcripción vigente. Si ya había texto vigente, devuelve el candidato y exige **Guardar transcripción** para reemplazarlo. Después se revisa el texto y se solicita el borrador. Conserva las notas manuales y la revisión clínica previa al Check-In.
+- Una respuesta 429 muestra el límite de Groq y `Retry-After`; no se reintenta automáticamente ni se pierde el avance. El cambio no aumenta la cuota de la cuenta ni recupera archivos que hayan desaparecido del almacenamiento.
+- Los reproductores usan `preload="none"`. El endpoint privado acepta rangos y entrega ventanas de hasta 1 MB para reproducción, sin `sendfile`. Las descargas completas siguen disponibles. Conserva la autorización por terapeuta y superusuario.
+- El Procfile usa 2 workers `gthread` con 4 threads cada uno, `--no-sendfile`, reciclaje escalonado y logs de método/ruta/estado/duración sin query strings. Si Railway tiene un **Start Command personalizado**, actualizarlo al comando del Procfile: ese ajuste puede sobrescribir el archivo. Verificar en los logs `Using worker: gthread` y el arranque de ambos workers, y revisar RAM/CPU tras desplegar.
+- FFmpeg está incluido en Railpack, Nixpacks y Aptfile. Se necesita reconstruir la imagen para disponer de él. Los volúmenes y `HOPE_GRABACIONES_ROOT` deben conservarse; no reemplazar ni borrar audios para activar esta corrección.
+
+Validación aislada de esta corrección:
+
+```powershell
+venv/Scripts/python.exe manage.py test core.test_audio_presencial core.tests.SesionPresencialTests core.test_flujo_clinico core.test_orquestador --settings=hope_project.settings_flujo_test --noinput
+node tests/transcripcion_audio_guardado.test.cjs
+node tests/transcripcion_en_vivo.test.cjs
+```
+
+Las pruebas simulan Groq y la conversión. Antes de dar por verificado el despliegue, probar con un audio de prueba sin datos clínicos, confirmar que se puede pausar/reanudar, revisar el borrador y consultar otra página mientras se reproduce. No se aplicaron cambios en Railway desde esta tarea.
 
 1. Aplicar las migraciones pendientes en el entorno autorizado antes de arrancar la nueva versión.
 2. Configurar GROQ_API_KEY para transcribir fragmentos y generar borradores desde texto revisado.

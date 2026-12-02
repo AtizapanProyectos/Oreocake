@@ -6,9 +6,11 @@
         const revisado = panel.querySelector('[data-texto-revisado]');
         const guardar = panel.querySelector('[data-texto-guardar]');
         const generar = panel.querySelector('[data-texto-generar]');
+        const desdeAudio = panel.querySelector('[data-texto-audio]');
         const resultados = panel.querySelector('[data-texto-resultados]');
         let version, revision, guardado = '', notas = {}, historialId;
         let ocupado = false, cargado = false, anterior = false;
+        let recuperandoAudio = false, continuarAudio = false;
 
         function actualizar() {
             texto.disabled = ocupado || !cargado;
@@ -16,6 +18,7 @@
             generar.disabled = guardar.disabled || !revisado.checked;
             revisado.disabled = ocupado;
             panel.querySelector('[data-texto-aplicar]').disabled = ocupado;
+            desdeAudio.disabled = !recuperandoAudio && (ocupado || !cargado || !version || version === '__sin_audio__');
         }
 
         async function solicitar(datos) {
@@ -67,7 +70,9 @@
                     ? 'Este texto pertenece al audio anterior. Revisa su correspondencia antes de guardarlo para el audio actual.'
                     : datos.fuente === 'bitacora'
                         ? 'Transcripción recuperada del archivo de esta bitácora.'
-                        : guardado ? 'Transcripción recuperada.' : 'Puedes pegar y guardar la transcripción de esta sesión.';
+                        : guardado ? 'Transcripción recuperada.' : version !== '__sin_audio__'
+                            ? 'Hay audio guardado. Pulsa Transcribir audio guardado para recuperar el texto y después generar las notas.'
+                            : 'Puedes pegar y guardar la transcripción de esta sesión.';
             } catch (error) {
                 estado.textContent = error.message;
             } finally {
@@ -112,6 +117,32 @@
         });
         modal.addEventListener('cancel', event => { if (ocupado) event.preventDefault(); });
         guardar.addEventListener('click', () => procesar(false));
+        desdeAudio.addEventListener('click', async () => {
+            if (recuperandoAudio) { continuarAudio = false; desdeAudio.disabled = true; return; }
+            if (texto.value.trim() !== guardado) {
+                estado.textContent = 'Guarda tus cambios antes de transcribir el audio.'; return;
+            }
+            ocupado = recuperandoAudio = continuarAudio = true;
+            actualizar(); desdeAudio.textContent = 'Pausar transcripción';
+            try {
+                const datos = await window.HopeAudioGuardado(panel.dataset.audioUrl, version,
+                    mensaje => { estado.textContent = mensaje; }, () => continuarAudio);
+                if (datos.pausada) { estado.textContent = 'Transcripción pausada. Puedes continuar con Transcribir audio guardado.'; return; }
+                revision = datos.revision;
+                texto.value = datos.transcripcion;
+                if (datos.guardada) guardado = texto.value.trim();
+                anterior = false; revisado.checked = false; resultados.hidden = true;
+                estado.textContent = datos.guardada
+                    ? 'Audio transcrito y texto guardado. Revisa el texto y marca la casilla para generar las notas.'
+                    : 'Audio transcrito. Revisa el texto y guárdalo para reemplazar la transcripción anterior.';
+            } catch (error) {
+                estado.textContent = error.name === 'TimeoutError'
+                    ? 'El paso tardó demasiado. Puedes reintentar; los pasos confirmados se conservan.' : error.message;
+            } finally {
+                ocupado = recuperandoAudio = continuarAudio = false;
+                desdeAudio.textContent = 'Transcribir audio guardado'; actualizar();
+            }
+        });
         generar.addEventListener('click', () => procesar(true));
         revisado.addEventListener('change', actualizar);
         texto.addEventListener('input', () => {

@@ -2,7 +2,7 @@
 # Instala Chromium automáticamente durante la construcción del contenedor
 
 [phases.setup]
-nixPkgs = ["chromium"]
+nixPkgs = ["chromium", "ffmpeg"]
 
 [variables]
 CHROME_BIN = "/root/.nix-profile/bin/chromium"

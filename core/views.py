@@ -5821,9 +5821,8 @@ def audio_grabacion_sesion(request, cita_id):
         audio = grabacion.audio.open('rb')
     except FileNotFoundError as error:
         raise Http404 from error
-    respuesta = FileResponse(audio, content_type=tipos.get(grabacion.formato, 'application/octet-stream'))
-    respuesta['Cache-Control'] = 'private, no-store'
-    return respuesta
+    from .audio_privado import responder_audio
+    return responder_audio(request, audio, tipos.get(grabacion.formato, 'application/octet-stream'))
 
 
 @require_POST

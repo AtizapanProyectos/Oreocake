@@ -1,1 +1,1 @@
-web: python manage.py collectstatic --noinput && gunicorn hope_project.wsgi --log-file - --timeout 120
+web: python manage.py collectstatic --noinput && gunicorn hope_project.wsgi --worker-class gthread --workers 2 --threads 4 --timeout 120 --no-sendfile --max-requests 1000 --max-requests-jitter 100 --access-logfile - --access-logformat '%(m)s %(U)s %(s)s %(L)s' --error-logfile -

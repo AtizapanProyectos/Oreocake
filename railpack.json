@@ -3,12 +3,14 @@
   "buildAptPackages": [
     "...",
     "chromium",
+    "ffmpeg",
     "fonts-liberation"
   ],
   "deploy": {
     "aptPackages": [
       "...",
       "chromium",
+      "ffmpeg",
       "fonts-liberation"
     ]
   }

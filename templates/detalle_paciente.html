@@ -6,7 +6,8 @@
 {% block content %}
 <script src="{% versioned_static 'js/solicitudes_clinicas.js' %}"></script>
 <link rel="stylesheet" href="{% static 'css/analisis_grabacion_clinica.css' %}">
-<script src="{% static 'js/analisis_grabacion_clinica.js' %}" defer></script>
+<script src="{% versioned_static 'js/transcripcion_audio_guardado.js' %}" defer></script>
+<script src="{% versioned_static 'js/analisis_grabacion_clinica.js' %}" defer></script>
 <!-- 🔥 Librería Chart.js para dibujar la gráfica de evolución IPP -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 

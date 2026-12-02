@@ -7,6 +7,7 @@ from . import codigos_qr
 from . import planes_mensuales
 from . import donaciones
 from .transcripcion_navegador import notas_desde_texto, transcribir_fragmento
+from .transcripcion_audio import transcribir_audio_guardado
 from .reportes import reporte_crecimiento_sesiones_view
 from .acceso_bienestar_tectum import panel_bienestar_tectum_login, panel_bienestar_tectum_logout
 from .panel_bienestar_tectum import (
@@ -265,6 +266,7 @@ urlpatterns = [
     # (tabla hija de Citas, solo para citas 'Presencial').
     path('api/estado-grabacion-sesion/<int:cita_id>/', views.estado_grabacion_sesion, name='estado_grabacion_sesion'),
     path('api/notas-texto-grabacion/<int:cita_id>/', notas_desde_texto, name='notas_texto_grabacion'),
+    path('api/transcribir-audio-guardado/<int:cita_id>/', transcribir_audio_guardado, name='transcribir_audio_guardado'),
     path('adjunto-historial/<path:nombre>/', views.descargar_adjunto_historial, name='descargar_adjunto_historial'),
     path('transcripcion-historial/<path:nombre>/', views.descargar_transcripcion_historial, name='descargar_transcripcion_historial'),
     path('transcripcion-presencial/<int:cita_id>/', views.descargar_transcripcion_presencial, name='descargar_transcripcion_presencial'),

@@ -1,4 +1,4 @@
-{% load static %}
+{% load static hope_assets %}
 {% comment %}
 ============================================================================
  GRABADORA DE SESIÓN PRESENCIAL (EXPERIMENTAL, 5/11/2026) — CON SERVIDOR
@@ -19,6 +19,7 @@
 <div class="gsn-rec" data-cita-id="{{ cita.id|default:'' }}"
      data-url-transcribir="{% url 'transcribir_fragmento' cita.id %}"
      data-url-texto="{% url 'notas_texto_grabacion' cita.id %}"
+     data-url-audio-texto="{% url 'transcribir_audio_guardado' cita.id %}"
      data-url-estado="{% url 'estado_grabacion_sesion' cita.id %}"
      data-url-guardar="{% url 'api_guardar_grabacion_sesion' cita.id %}"
      {% with grabacion=cita.grabacion_sesion %}
@@ -59,6 +60,7 @@
             <p class="gsn-aviso" data-vivo-guardado role="status"></p>
             <div class="gsn-rec-actions">
                 <button type="button" class="gsn-rec-btn gsn-rec-sec" data-vivo-restaurar hidden>Cargar texto guardado</button>
+                <button type="button" class="gsn-rec-btn gsn-rec-sec" data-vivo-audio hidden>Transcribir audio guardado</button>
                 <button type="button" class="gsn-rec-btn gsn-rec-sec" data-vivo-reintentar>Reintentar fragmentos</button>
                 <button type="button" class="gsn-rec-btn gsn-rec-sec" data-vivo-descargar>Descargar texto</button>
                 <button type="button" class="gsn-rec-btn gsn-rec-sec" data-vivo-guardar disabled>Guardar transcripción</button>
@@ -80,14 +82,15 @@
             {% endwith %}
         </div>
         <div class="gsn-rec-resultado" style="display:none;">
-            <audio controls class="gsn-rec-audio"></audio>
+            <audio controls preload="none" class="gsn-rec-audio"></audio>
             <a class="gsn-rec-btn gsn-rec-descargar" href="#"><i class="fas fa-download"></i> Descargar audio</a>
             <span class="gsn-rec-guardada"><i class="fas fa-circle-check"></i></span>
         </div>
     </div>
 </div>
 
-<script src="{% static 'js/transcripcion_en_vivo.js' %}"></script>
+<script src="{% versioned_static 'js/transcripcion_audio_guardado.js' %}"></script>
+<script src="{% versioned_static 'js/transcripcion_en_vivo.js' %}"></script>
 <script>
 (function () {
     function initGrabadoraSesion(box) {
@@ -282,7 +285,7 @@
                     resultado.style.display = 'block';
                     iconoGuardada.innerHTML = '<i class="fas fa-circle-check"></i> Guardada en el servidor (' + (data.tamanio_mb ? data.tamanio_mb + ' MB · ' : '') + fmtSegundos(duracion) + ')';
                     setEstado('Grabación guardada en el servidor.');
-                    proceso.textContent = 'Audio guardado. Revisa o pega la transcripción para generar las notas.';
+                    proceso.textContent = 'Audio guardado. Si falta texto, pulsa Transcribir audio guardado. Después revísalo para generar las notas.';
                 } else {
                     mostrarCopiaLocal(blob, nombre, data.message || 'El servidor no guardó la grabación.');
                 }

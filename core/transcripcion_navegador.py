@@ -18,6 +18,23 @@ from .analisis_grabacion import CAMPOS, _solicitar, _texto
 from .models import AnalisisGrabacionClinica, Cita, GrabacionSesion, HistorialClinico
 
 
+def error_proveedor(exc, mensaje):
+    """Distingue cuotas del proveedor sin exponer texto clínico ni secretos."""
+    if getattr(exc, 'status_code', None) == 429:
+        try:
+            segundos = int(float(exc.response.headers.get('retry-after', '60')))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            segundos = 60
+        segundos = max(5, min(segundos, 86400))
+        respuesta = JsonResponse({'mensaje': 'El servicio de IA alcanzó su límite de uso. '
+                                 'El audio y el texto guardados se conservan. '
+                                 f'Reintenta después de {segundos} segundos.',
+                                 'reintentar_en': segundos}, status=429)
+        respuesta['Retry-After'] = str(segundos)
+        return respuesta
+    return JsonResponse({'mensaje': mensaje}, status=502)
+
+
 @require_POST
 @never_cache
 def transcribir_fragmento(request, cita_id):
@@ -43,7 +60,7 @@ def transcribir_fragmento(request, cita_id):
         return JsonResponse({'texto': resultado.text})
     except Exception as exc:
         logging.getLogger(__name__).warning('Transcripción remota falló (%s)', type(exc).__name__)
-        return JsonResponse({'mensaje': 'No se pudo transcribir el fragmento. Reintenta.'}, status=502)
+        return error_proveedor(exc, 'No se pudo transcribir el fragmento. Reintenta; el audio se conserva.')
 
 
 # Indicadores para seleccionar pasajes literales, sin asignar hablantes ni inferir respuestas.
@@ -236,7 +253,7 @@ def notas_desde_texto(request, cita_id):
         notas = _generar_notas(cliente, texto)
     except Exception as exc:
         logging.getLogger(__name__).warning('Análisis de notas falló (%s, etapa %s)', type(exc).__name__, accion)
-        return JsonResponse({'mensaje': 'No se obtuvo un borrador válido. El análisis no cambió la transcripción. Puedes reintentar.'}, status=502)
+        return error_proveedor(exc, 'No se obtuvo un borrador válido. El análisis no cambió la transcripción. Puedes reintentar.')
 
     archivo_nuevo = None
     try:
