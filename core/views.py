@@ -9557,6 +9557,26 @@ def repositorio_clinico_view(request):
 
 @require_POST
 def subir_documento_repositorio_ajax(request):
+    from time import perf_counter
+    from .repositorio_archivos import logger
+    referencia = uuid.uuid4().hex[:12]
+    inicio = perf_counter()
+    logger.info('repositorio_subida referencia=%s etapa=recibida', referencia)
+    try:
+        respuesta = _subir_documento_repositorio(request, referencia)
+    except Exception as error:
+        logger.error('repositorio_subida referencia=%s etapa=error tipo=%s', referencia, type(error).__name__)
+        respuesta = JsonResponse({
+            'status': 'error',
+            'message': 'No se pudo guardar el documento. Consulta el repositorio antes de reintentar.',
+        }, status=500)
+    logger.info('repositorio_subida referencia=%s etapa=respuesta http=%s segundos=%.3f',
+                referencia, respuesta.status_code, perf_counter() - inicio)
+    respuesta['X-Upload-ID'] = referencia
+    return respuesta
+
+
+def _subir_documento_repositorio(request, referencia):
     """
     Endpoint AJAX para subir documentos o registrar notas clínicas:
     - Superadministradores: pueden subir para cualquier paciente o formato institucional.
@@ -9575,6 +9595,13 @@ def subir_documento_repositorio_ajax(request):
     es_institucional = request.POST.get('es_institucional') in ['true', '1', 'on', True]
     paciente_id = request.POST.get('paciente_id', '').strip()
     archivo = request.FILES.get('archivo')
+
+    from .repositorio_archivos import MAX_ARCHIVO, extraer_texto_repositorio, logger
+    logger.info('repositorio_subida referencia=%s etapa=validacion bytes=%s', referencia, archivo.size if archivo else 0)
+    if archivo and archivo.size > MAX_ARCHIVO:
+        return JsonResponse({'status': 'error', 'message': 'El archivo supera el máximo de 10 MB.'}, status=413)
+    if len(titulo) > 255:
+        return JsonResponse({'status': 'error', 'message': 'El título debe tener como máximo 255 caracteres.'}, status=400)
 
     # Validaciones obligatorias
     valid_categories = dict(DocumentoRepositorioClinico.CATEGORIAS_CHOICES).keys()
@@ -9595,9 +9622,9 @@ def subir_documento_repositorio_ajax(request):
                         Q(tratamientos__psicologo_asignado=psicologo) |
                         Q(citas_como_paciente__psicologo=psicologo) |
                         Q(perfil__psicologo_asignado=psicologo)
-                    ).values_list('id', flat=True)
+                    ).filter(pk=paciente.pk)
 
-                    if paciente.id not in mis_pacientes_ids:
+                    if not mis_pacientes_ids.exists():
                         return JsonResponse({'status': 'error', 'message': 'Solo puedes cargar documentos de tus propios consultantes asignados.'}, status=403)
             except User.DoesNotExist:
                 return JsonResponse({'status': 'error', 'message': 'El consultante seleccionado no existe.'}, status=404)
@@ -9614,25 +9641,13 @@ def subir_documento_repositorio_ajax(request):
 
     # Extracción de texto indexable
     texto_extraido = ""
+    aviso = ''
     if archivo:
-        ext = archivo.name.rsplit('.', 1)[-1].lower() if '.' in archivo.name else ''
-        try:
-            if ext == 'pdf':
-                doc_pdf = fitz.open(stream=archivo.read(), filetype="pdf")
-                for pag in doc_pdf:
-                    texto_extraido += pag.get_text() + "\n"
-                doc_pdf.close()
-                archivo.seek(0)
-            elif ext in ['doc', 'docx']:
-                doc_word = docx.Document(archivo)
-                texto_extraido = "\n".join(p.text for p in doc_word.paragraphs if p.text.strip())
-                archivo.seek(0)
-            elif ext in ['txt', 'csv']:
-                texto_extraido = archivo.read().decode('utf-8', errors='ignore')
-                archivo.seek(0)
-        except Exception as e:
-            logging.getLogger(__name__).warning(f"No se pudo extraer texto automático de {archivo.name}: {e}")
-            archivo.seek(0)
+        logger.info('repositorio_subida referencia=%s etapa=extraccion', referencia)
+        texto_extraido, aviso = extraer_texto_repositorio(archivo)
+        logger.log(logging.WARNING if aviso else logging.INFO,
+                   'repositorio_subida referencia=%s etapa=extraccion_finalizada caracteres=%s aviso=%s',
+                   referencia, len(texto_extraido), bool(aviso))
 
     # Combinamos descripción y texto del archivo para el buscador
     contenido_indexable = ""
@@ -9641,7 +9656,8 @@ def subir_documento_repositorio_ajax(request):
     if texto_extraido:
         contenido_indexable += f"Contenido del archivo: {texto_extraido}"
 
-    doc = DocumentoRepositorioClinico.objects.create(
+    logger.info('repositorio_subida referencia=%s etapa=guardado_archivo', referencia)
+    doc = DocumentoRepositorioClinico(
         psicologo=psicologo,
         paciente=paciente,
         categoria=categoria,
@@ -9652,12 +9668,26 @@ def subir_documento_repositorio_ajax(request):
         fecha_documento=fecha_documento,
         es_institucional=es_institucional
     )
+    try:
+        if archivo:
+            doc.archivo.save(archivo.name, archivo, save=False)
+        logger.info('repositorio_subida referencia=%s etapa=guardado_bd', referencia)
+        doc.save()
+    except Exception:
+        if doc.archivo and doc.archivo._committed:
+            try:
+                doc.archivo.delete(save=False)
+            except Exception:
+                logger.error('repositorio_subida referencia=%s etapa=limpieza_fallida', referencia)
+        raise
+    logger.info('repositorio_subida referencia=%s etapa=guardado_completo documento=%s', referencia, doc.pk)
 
     paciente_nombre = f"{paciente.first_name} {paciente.last_name}".strip() if paciente else "Institucional"
 
     return JsonResponse({
         'status': 'success',
         'message': 'Documento registrado y procesado correctamente en el repositorio.',
+        'aviso': aviso,
         'documento': {
             'id': doc.id,
             'titulo': doc.titulo,

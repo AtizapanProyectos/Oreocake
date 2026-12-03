@@ -974,6 +974,19 @@ let calInstance;
 document.addEventListener('DOMContentLoaded', function () {
   const el = document.getElementById('hope-calendar');
 
+  // Indexar una vez por carga de datos; filtrar antes de crear eventos de FullCalendar.
+  function indexarCitas(citas) {
+    return citas.map(cita => {
+      const p = cita.extendedProps || {};
+      return {
+        cita,
+        campos: [cita.title, p.psicologo, p.estado].map(valor => (valor || '').toLowerCase())
+      };
+    });
+  }
+  let citasIndexadas = indexarCitas(CITAS_JSON);
+  let terminoBusqueda = '';
+
   /* Vista inicial: mes en móvil, semana en desktop */
   const initView = isMobile() ? 'dayGridMonth' : 'timeGridWeek';
 
@@ -995,7 +1008,12 @@ document.addEventListener('DOMContentLoaded', function () {
     slotEventOverlap: false,
     eventMinHeight:  isMobile() ? 30 : 90,
     stickyHeaderDates: true,
-    events: CITAS_JSON,
+    events: function (_fetchInfo, successCallback) {
+      const citas = terminoBusqueda
+        ? citasIndexadas.filter(item => item.campos.some(campo => campo.includes(terminoBusqueda)))
+        : citasIndexadas;
+      successCallback(citas.map(item => item.cita));
+    },
 
 /* Render de eventos custom */
     eventContent: function (arg) {
@@ -1146,15 +1164,15 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 
   /* ── Buscador ── */
+  let busquedaTimer;
   document.getElementById('search-citas').addEventListener('input', function () {
+    clearTimeout(busquedaTimer);
     const term = this.value.toLowerCase();
-    calInstance.getEvents().forEach(ev => {
-      const p     = ev.extendedProps;
-      const match = ev.title.toLowerCase().includes(term) ||
-                    (p.psicologo  && p.psicologo.toLowerCase().includes(term)) ||
-                    (p.estado     && p.estado.toLowerCase().includes(term));
-      ev.setProp('display', match ? 'auto' : 'none');
-    });
+    busquedaTimer = setTimeout(() => {
+      if (term === terminoBusqueda) return;
+      terminoBusqueda = term;
+      calInstance.refetchEvents();
+    }, 200);
   });
 
   /* 🚀 Se quitó el scroll infinito de pacientes (loadPatients / IntersectionObserver): */
@@ -1171,9 +1189,9 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('kpi-hoy').innerText       = data.citas_hoy;
         document.getElementById('kpi-total').innerText     = data.citas_totales;
 
-        if (data.citas_json && calInstance.getEvents().length !== data.citas_json.length) {
-          calInstance.removeAllEvents();
-          calInstance.addEventSource(data.citas_json);
+        if (data.citas_json && citasIndexadas.length !== data.citas_json.length) {
+          citasIndexadas = indexarCitas(data.citas_json);
+          calInstance.refetchEvents();
         }
 
         if (lastSnap && Notification.permission === 'granted') {

@@ -802,6 +802,21 @@
   cursor: not-allowed;
 }
 
+.repo-upload-status { margin-top: 18px; padding: 16px; background: var(--repo-surface); border: 1px solid var(--repo-border); border-radius: 12px; overflow-wrap: anywhere; }
+.repo-upload-status[hidden] { display: none; }
+.repo-upload-status [hidden] { display: none !important; }
+.repo-upload-status p { margin: 0 0 10px; color: var(--repo-slate); font-size: 14px; }
+.repo-upload-status progress { width: 100%; height: 14px; accent-color: var(--repo-primary); }
+.repo-upload-status[data-state="error"] { border-color: var(--repo-rose); }
+.repo-upload-status[data-state="error"] p { color: #9F1239; }
+.repo-upload-status[data-state="success"] { border-color: var(--repo-teal); }
+.repo-upload-status .repo-spinner { border-color: var(--repo-border); border-top-color: var(--repo-primary); vertical-align: middle; margin-right: 8px; }
+.repo-upload-percent { display: block; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
+.repo-modal-overlay, .repo-modal-box, .repo-modal-box * { box-sizing: border-box; }
+.repo-modal-box, .repo-modal-box form, .repo-modal-box .repo-form-control { min-width: 0; }
+.repo-modal-footer { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .repo-upload-status .repo-spinner { animation: none; } }
+
 /* Animaciones */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(6px); }
@@ -829,6 +844,9 @@
 }
 
 @media (max-width: 768px) {
+  .repo-modal-overlay { padding: 12px; }
+  .repo-modal-header, .repo-modal-body, .repo-modal-footer { padding: 18px; }
+  .repo-modal-box .repo-form-control { font-size: 16px; }
   .repo-header { padding: 20px; }
   .repo-header-actions { width: 100%; justify-content: space-between; }
   .repo-grid { grid-template-columns: 1fr; }
@@ -1116,7 +1134,8 @@
       <button class="repo-modal-close" onclick="cerrarModalSubida()"><i class="fas fa-times"></i></button>
     </div>
 
-    <form id="formSubirDocumento" onsubmit="guardarDocumentoRepositorio(event)">
+    <form id="formSubirDocumento" data-upload-url="{% url 'subir_documento_repositorio' %}" onsubmit="guardarDocumentoRepositorio(event)">
+      {% csrf_token %}
       <div class="repo-modal-body">
         
         <!-- Tipo de documento / Institucional -->
@@ -1150,7 +1169,7 @@
         <!-- Título -->
         <div class="repo-form-group">
           <label for="inputTituloDoc">Título del Documento o Nota <span class="req">*</span></label>
-          <input type="text" id="inputTituloDoc" class="repo-form-control" placeholder="Ej. Inventario Beck de Ansiedad - Sesión #4" required>
+          <input type="text" id="inputTituloDoc" maxlength="255" class="repo-form-control" placeholder="Ej. Inventario Beck de Ansiedad - Sesión #4" required>
         </div>
 
         <!-- Fecha del documento -->
@@ -1180,10 +1199,17 @@
           <textarea id="textDescripcionDoc" class="repo-form-control" rows="3" placeholder="Registra observaciones clave, hallazgos o acuerdos de la sesión..."></textarea>
         </div>
 
+        <div id="repoUploadStatus" class="repo-upload-status" hidden>
+          <p><span id="repoUploadSpinner" class="repo-spinner" aria-hidden="true"></span><span id="repoUploadMessage" role="status" aria-live="polite"></span></p>
+          <progress id="repoUploadProgress" max="100" value="0" aria-label="Transferencia del archivo"></progress>
+          <span id="repoUploadPercent" class="repo-upload-percent">0%</span>
+          <button type="button" id="repoUploadRefresh" class="btn-card-action" hidden onclick="window.location.reload()">Ver documentos actualizados</button>
+        </div>
+
       </div>
 
       <div class="repo-modal-footer">
-        <button type="button" class="btn-modal-cancel" onclick="cerrarModalSubida()">Cancelar</button>
+        <button type="button" class="btn-modal-cancel" id="btnCerrarSubida" onclick="cerrarModalSubida()">Cancelar</button>
         <button type="submit" class="btn-modal-submit" id="btnGuardarDoc">
           <i class="fas fa-check"></i> <span id="btnTextGuardar">Guardar en Repositorio</span>
         </button>
@@ -1192,6 +1218,7 @@
   </div>
 </div>
 
+<script src="{% static 'js/repositorio_subida.js' %}"></script>
 <script>
 // ==========================================================
 // CONTROL DEL MODAL DE SUBIDA
@@ -1204,6 +1231,10 @@ function abrirModalSubida() {
 function cerrarModalSubida() {
   document.getElementById('modalSubirDocumento').classList.remove('active');
   document.body.style.overflow = 'auto';
+  // Se puede ocultar el modal y seguir usando la página sin perder la subida.
+  if (window.repoSubidaActiva) return;
+  if (window.repoSubidaCompletada) { window.location.reload(); return; }
+  document.getElementById('repoUploadStatus').hidden = true;
   document.getElementById('formSubirDocumento').reset();
   quitarArchivo();
   toggleInstitucional(false);
@@ -1225,80 +1256,15 @@ function toggleInstitucional(esInstitucional) {
 function archivoSeleccionado(input) {
   if (input.files && input.files[0]) {
     const f = input.files[0];
-    document.getElementById('nombreArchivo').innerHTML = `<i class="fas fa-paperclip"></i> <b>${f.name}</b> (${(f.size / (1024*1024)).toFixed(2)} MB)`;
+    document.getElementById('nombreArchivo').textContent = `${f.name} (${(f.size / (1024*1024)).toFixed(2)} MB)`;
     document.getElementById('infoArchivoSeleccionado').style.display = 'flex';
   }
 }
 
 function quitarArchivo() {
+  if (window.repoSubidaActiva) return;
   document.getElementById('fileInputDoc').value = '';
   document.getElementById('infoArchivoSeleccionado').style.display = 'none';
-}
-
-// Envío AJAX de subida de documento
-function guardarDocumentoRepositorio(e) {
-  e.preventDefault();
-
-  const btn = document.getElementById('btnGuardarDoc');
-  const btnText = document.getElementById('btnTextGuardar');
-  const esInstitucional = document.getElementById('checkInstitucional').checked;
-  const pacienteId = document.getElementById('selectConsultante').value;
-  const categoria = document.getElementById('selectCategoriaDoc').value;
-  const titulo = document.getElementById('inputTituloDoc').value.trim();
-  const fechaDoc = document.getElementById('inputFechaDoc').value;
-  const descripcion = document.getElementById('textDescripcionDoc').value.trim();
-  const fileInput = document.getElementById('fileInputDoc');
-
-  if (!esInstitucional && !pacienteId) {
-    alert('Por favor selecciona un consultante o marca la casilla de documento institucional.');
-    return;
-  }
-
-  const formData = new FormData();
-  formData.append('categoria', categoria);
-  formData.append('titulo', titulo);
-  formData.append('fecha_documento', fechaDoc);
-  formData.append('descripcion', descripcion);
-  formData.append('es_institucional', esInstitucional ? 'true' : 'false');
-  if (!esInstitucional) {
-    formData.append('paciente_id', pacienteId);
-  }
-  if (fileInput.files && fileInput.files[0]) {
-    formData.append('archivo', fileInput.files[0]);
-  }
-
-  // Feedback de carga
-  btn.disabled = true;
-  btnText.innerHTML = '<span class="repo-spinner"></span> Indexando documento...';
-
-  // Token CSRF
-  const csrftoken = '{{ csrf_token }}';
-
-  fetch("{% url 'subir_documento_repositorio' %}", {
-    method: 'POST',
-    headers: {
-      'X-CSRFToken': csrftoken
-    },
-    body: formData
-  })
-  .then(res => res.json())
-  .then(data => {
-    btn.disabled = false;
-    btnText.innerHTML = 'Guardar en Repositorio';
-
-    if (data.status === 'success') {
-      cerrarModalSubida();
-      // Recargar la vista para actualizar contadores y catálogo ordenado
-      window.location.reload();
-    } else {
-      alert('Error: ' + (data.message || 'No se pudo registrar el documento.'));
-    }
-  })
-  .catch(err => {
-    btn.disabled = false;
-    btnText.innerHTML = 'Guardar en Repositorio';
-    alert('Ocurrió un error al procesar la solicitud: ' + err);
-  });
 }
 
 // ==========================================================
