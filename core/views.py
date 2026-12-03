@@ -943,7 +943,7 @@ def registrar_usuario(request):
                 'message': 'No pudimos completar el registro. Inténtalo más tarde.'
             })
 
-        # 🛡️ Anti-bots 2/3: correos desechables o usuarios aleatorios (ej. maxxspace.com)
+        # 🛡️ Anti-bots 2/3: dominios de correo desechable (ej. maxxspace.com)
         if _correo_sospechoso(email):
             logging.getLogger(__name__).warning(
                 '🤖 Registro bloqueado por correo desechable/sospechoso ip=%s email=%s',
@@ -1160,10 +1160,6 @@ DOMINIOS_CORREO_DESECHABLE = {
     'minuteinbox.com', 'mohmal.com', 'dropmail.me', 'fakeinbox.com',
 }
 
-# Bots: usuario aleatorio tipo "2svw3wyscc6lnv" (12+ alfanuméricos, sin separadores)
-PATRON_CORREO_BOT = re.compile(r'^[a-z0-9]{12,}$')
-
-
 def _ip_cliente(request):
     """IP real del visitante (Railway/Cloudflare mandan X-Forwarded-For)."""
     xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
@@ -1173,15 +1169,12 @@ def _ip_cliente(request):
 
 
 def _correo_sospechoso(email):
-    """True si el correo es de un dominio desechable o tiene pinta de bot."""
+    """Bloquea dominios desechables sin inferir bots por el nombre del correo."""
     email = (email or '').strip().lower()
     if '@' not in email:
         return True
-    local, dominio = email.rsplit('@', 1)
+    _, dominio = email.rsplit('@', 1)
     if any(dominio == d or dominio.endswith('.' + d) for d in DOMINIOS_CORREO_DESECHABLE):
-        return True
-    # Local aleatorio: 12+ caracteres, solo letras/números y al menos 2 dígitos
-    if PATRON_CORREO_BOT.match(local) and sum(c.isdigit() for c in local) >= 2:
         return True
     return False
 
