@@ -156,6 +156,11 @@ class MultimediaSinDebugTests(SimpleTestCase):
             clinico = privadas / 'notas_clinicas'
             clinico.mkdir(parents=True)
             (clinico / 'nota.txt').write_text('SECRETO_CLINICO', encoding='utf-8')
+            for ruta_audio in ['privadas/audio.webm', 'grabaciones_privadas/grabaciones_sesiones/audio.webm',
+                               'grabaciones_sesiones/audio.webm', 'transcripciones_meet/texto.txt']:
+                audio = multimedia / ruta_audio
+                audio.parent.mkdir(parents=True, exist_ok=True)
+                audio.write_text('SECRETO_AUDIO', encoding='utf-8')
             urls_media = ModuleType('multimedia_error_test_urls')
             urls_media.urlpatterns = [URLPattern(
                 ruta_media.pattern, ruta_media.callback,
@@ -173,6 +178,10 @@ class MultimediaSinDebugTests(SimpleTestCase):
                     respuesta.close()
                 for ruta, codigo in (
                     ('/media/privadas/notas_clinicas/nota.txt', 404),
+                    ('/media/privadas/audio.webm', 404),
+                    ('/media/grabaciones_privadas/grabaciones_sesiones/audio.webm', 404),
+                    ('/media/grabaciones_sesiones/audio.webm', 404),
+                    ('/media/transcripciones_meet/texto.txt', 404),
                     ('/media/no-existe.txt', 404),
                     ('/media/../fuera.txt', 400),
                 ):

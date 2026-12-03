@@ -153,7 +153,8 @@ STATICFILES_DIRS = [
 # 3. Configuración de Archivos Multimedia (Fotos que suban los usuarios)
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
-GRABACIONES_ROOT = os.environ.get('HOPE_GRABACIONES_ROOT') or BASE_DIR / 'grabaciones_privadas'
+from .rutas_archivos import raiz_grabaciones
+GRABACIONES_ROOT = raiz_grabaciones(BASE_DIR)
 RAILWAY_VOLUME_MOUNT_PATH = os.environ.get('RAILWAY_VOLUME_MOUNT_PATH')
 RAILWAY_ENVIRONMENT_ID = os.environ.get('RAILWAY_ENVIRONMENT_ID')
 

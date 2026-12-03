@@ -30,10 +30,14 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         configurada = os.environ.get("HOPE_GRABACIONES_ROOT")
         raiz = Path(str(settings.GRABACIONES_ROOT))
+        volumen = getattr(settings, 'RAILWAY_VOLUME_MOUNT_PATH', None)
+        almacen = GrabacionSesion._meta.get_field('audio').storage
 
         self.stdout.write("== Almacenamiento de grabaciones ==")
         self.stdout.write(f"HOPE_GRABACIONES_ROOT: {configurada or '(no definido)'}")
         self.stdout.write(f"Ruta efectiva: {raiz}")
+        self.stdout.write(f"RAILWAY_VOLUME_MOUNT_PATH: {volumen or '(no definido)'}")
+        self.stdout.write(f"Volumen montado: {bool(volumen and os.path.ismount(volumen))}")
         self.stdout.write(
             f"Existe: {raiz.exists()} | Escribible: {os.access(raiz, os.W_OK)}"
         )
@@ -41,11 +45,15 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Punto de montaje detectado: {montaje or 'ninguno (disco efímero del contenedor)'}"
         )
-        if not configurada:
+        if not volumen or not raiz.resolve().is_relative_to(Path(volumen).resolve()):
             self.stdout.write(self.style.WARNING(
-                "Sin HOPE_GRABACIONES_ROOT se usa una carpeta dentro del contenedor; "
-                "en Railway eso se pierde en cada deploy."
+                "La ruta de grabaciones no está dentro del volumen configurado. "
+                "En Railway, guardar en el disco del contenedor no garantiza persistencia."
             ))
+        self.stdout.write('Rutas privadas comprobadas (sin mover ni modificar archivos):')
+        for ruta in almacen.raices_lectura():
+            self.stdout.write(f"  {ruta} | existe={ruta.is_dir()}")
+        self.stdout.write(f"  {settings.MEDIA_ROOT} | compatibilidad multimedia anterior")
 
         if raiz.exists():
             archivos = 0
@@ -72,18 +80,25 @@ class Command(BaseCommand):
         self.stdout.write("== Base de datos ==")
         total = GrabacionSesion.objects.count()
         self.stdout.write(f"Filas GrabacionSesion: {total}")
-        for grabacion in GrabacionSesion.objects.order_by("-fecha_subida")[:10]:
+        encontrados = 0
+        faltantes = 0
+        errores = 0
+        for indice, grabacion in enumerate(GrabacionSesion.objects.only('cita_id', 'audio', 'estado').order_by('-fecha_subida').iterator()):
             try:
-                existe = bool(
-                    grabacion.audio and grabacion.audio.name and
-                    grabacion.audio.storage.exists(grabacion.audio.name)
-                )
-            except Exception:
-                existe = False
-            self.stdout.write(
-                f"  cita {grabacion.cita_id}: {grabacion.get_estado_display()} | "
-                f"audio={'OK' if existe else 'FALTA'} | {grabacion.audio.name}"
-            )
+                ruta = almacen.ruta_existente(grabacion.audio.name) if grabacion.audio.name else None
+                encontrados += bool(ruta)
+                faltantes += not bool(ruta)
+                resultado = f'OK | {ruta}' if ruta else f'FALTA | {grabacion.audio.name}'
+            except OSError as error:
+                errores += 1
+                resultado = f'ERROR DE LECTURA | {type(error).__name__}'
+            if indice < 10:
+                self.stdout.write(f"  cita {grabacion.cita_id}: {grabacion.get_estado_display()} | audio={resultado}")
+        self.stdout.write(f"Comprobadas todas las filas: encontrados={encontrados} | faltantes={faltantes} | errores={errores}")
+        if faltantes:
+            self.stdout.write(self.style.WARNING(
+                'FALTA significa que no se encontró en las rutas comprobadas; no demuestra que no exista en otro volumen o respaldo.'
+            ))
 
         self.stdout.write("")
         self.stdout.write("== Transcripción en vivo ==")
