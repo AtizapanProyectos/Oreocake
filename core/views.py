@@ -793,9 +793,16 @@ def _servicio_calendar():
     return build('calendar', 'v3', credentials=credenciales)
 
 
-def generar_link_meet(fecha_obj, hora_obj, paciente_nombre, psicologo_nombre, paciente_email, psicologo_email):
+def generar_link_meet(fecha_obj, hora_obj, paciente_nombre, psicologo_nombre, paciente_email, psicologo_email, evento_id=None):
     try:
         service = _servicio_calendar()
+        if evento_id:
+            try:
+                existente = service.events().get(calendarId="primary", eventId=evento_id).execute()
+                return {"link": existente.get("hangoutLink"), "id_evento": existente.get("id")}
+            except Exception as exc:
+                if getattr(getattr(exc, "resp", None), "status", None) != 404:
+                    raise
 
         inicio_datetime = datetime.combine(fecha_obj, hora_obj)
         fin_datetime = inicio_datetime + timedelta(minutes=50)
@@ -833,6 +840,9 @@ def generar_link_meet(fecha_obj, hora_obj, paciente_nombre, psicologo_nombre, pa
             }
         }
  
+        if evento_id:
+            event['id'] = evento_id
+
         # 🔧 Solo incluimos la clave 'attendees' si hay al menos uno válido.
         # (No es obligatorio omitirla si la lista está vacía, pero así
         # queda más limpio el payload).
@@ -2023,18 +2033,13 @@ def _respuesta_cita(cita, request):
 
 
 def _notificar_cita_paciente(cita, request):
+    from .meet_sesiones import asegurar_meet
+    cita.enlace_meet = asegurar_meet(cita.pk)
     if cita.modalidad == 'Presencial':
         enviado = bool(_enviar_correo_pase_admision(cita, request))
         Cita.objects.filter(pk=cita.pk).update(correo_confirmacion_enviado=enviado)
         return
     paciente, psicologo = cita.paciente, cita.psicologo.usuario
-    if not cita.enlace_meet:
-        meet = generar_link_meet(cita.fecha, cita.hora, paciente.first_name, psicologo.first_name, paciente.email, psicologo.email)
-        if meet:
-            Cita.objects.filter(pk=cita.pk, estado='Confirmada').update(
-                enlace_meet=meet['link'], id_evento_google=meet['id_evento'],
-            )
-            cita.enlace_meet = meet['link']
     es_tectum = cita.es_tectum or cita.es_beneficios
     marca = 'TECTUM' if es_tectum else 'Espacio HOPE'
     html = render_to_string('correo_cita.html', {
@@ -2560,7 +2565,7 @@ def subir_comprobante_transferencia_ajax(request):
                 return JsonResponse({'status': 'error', 'message': 'Tu terapeuta ya tiene una cita en ese horario. Elige otro.'})
 
         # Google Meet (degradación silenciosa igual que guardar_cita_ajax: si falla Google, la cita existe sin Meet)
-        # 🪑 Presencial NO genera Meet (igual que todas las citas presenciales).
+        # Meet se prepara con la cita persistida; presencial conserva su pase.
         psicologo = PerfilPsicologo.objects.select_for_update().get(pk=psicologo.pk)
         if not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=usuario):
             return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
@@ -2570,19 +2575,6 @@ def subir_comprobante_transferencia_ajax(request):
 
         link_final = None
         id_google = None
-        if modalidad_str == 'En línea':
-            datos_meet = generar_link_meet(
-                fecha_obj=fecha_obj,
-                hora_obj=hora_obj,
-                paciente_nombre=usuario.first_name,
-                psicologo_nombre=psicologo.usuario.first_name,
-                paciente_email=usuario.email,
-                psicologo_email=psicologo.usuario.email
-            )
-            if datos_meet:
-                link_final = datos_meet['link']
-                id_google = datos_meet['id_evento']
-
         cita = Cita.objects.create(
             paciente=usuario,
             psicologo=psicologo,
@@ -2628,6 +2620,15 @@ def subir_comprobante_transferencia_ajax(request):
         )
         # Guarda el storage y el modelo (FieldFile.save, save=True por defecto)
         comp.imagen.save(nombre_seguro, ContentFile(contenido_archivo))
+
+        if modalidad_str == 'En línea':
+            from .meet_sesiones import asegurar_meet
+            link_final = asegurar_meet(cita.pk)
+            cita.refresh_from_db(fields=['enlace_meet', 'id_evento_google'])
+
+        if modalidad_str == 'Presencial':
+            from .meet_sesiones import asegurar_meet
+            transaction.on_commit(lambda: asegurar_meet(cita.pk), robust=True)
 
         # Correo de confirmación SOLO al paciente (misma plantilla/reglas que guardar_cita_ajax)
         if modalidad_str == 'Presencial':
@@ -2734,7 +2735,7 @@ def reagendar_cita_ajax(request):
             cita.hora = nueva_hora
             cita.correo_confirmacion_enviado = False
             cita.save(update_fields=['fecha', 'hora', 'correo_confirmacion_enviado'])
-            if cita.modalidad == 'En línea' and cita.id_evento_google:
+            if cita.id_evento_google:
                 fin = nuevo_inicio + timedelta(minutes=50)
                 _servicio_calendar().events().patch(
                     calendarId='primary', eventId=cita.id_evento_google, sendUpdates='all',
@@ -3060,10 +3061,11 @@ def guardar_historial_ajax(request):
 
 
 def detalle_paciente(request, paciente_id):
-    if not request.user.is_authenticated or not hasattr(request.user, 'perfil_psicologo'):
+    if not request.user.is_authenticated or not (request.user.is_superuser or hasattr(request.user, 'perfil_psicologo')):
         return redirect('modulo_informativo')
  
-    psicologo = request.user.perfil_psicologo
+    psicologo = getattr(request.user, 'perfil_psicologo', None)
+    filtro_profesional = {} if request.user.is_superuser else {'psicologo': psicologo}
  
     try:
         paciente = User.objects.get(id=paciente_id)
@@ -3072,6 +3074,7 @@ def detalle_paciente(request, paciente_id):
  
     # 🔥 MULTISERVICIO: El doctor tiene acceso si tiene un tratamiento, una cita o está asignado en el perfil
     tiene_acceso = (
+        request.user.is_superuser or
         TratamientoPaciente.objects.filter(paciente=paciente, psicologo_asignado=psicologo).exists() or
         Cita.objects.filter(paciente=paciente, psicologo=psicologo).exists() or
         getattr(paciente.perfil, 'psicologo_asignado', None) == psicologo or
@@ -3112,7 +3115,7 @@ def detalle_paciente(request, paciente_id):
     now_local = timezone.localtime(timezone.now())
  
     citas_pasadas = Cita.objects.filter(
-        paciente=paciente, psicologo=psicologo, fecha__lte=now_local.date(),
+        paciente=paciente, fecha__lte=now_local.date(), **filtro_profesional,
     ).order_by('-fecha', '-hora').select_related('nota_clinica', 'grabacion_sesion__psicologo__usuario')
  
     historiales_vinculados_ids = set()
@@ -3126,7 +3129,7 @@ def detalle_paciente(request, paciente_id):
         except Exception:
             pass
  
-        tiene_meet = cita.modalidad != 'Presencial' and bool(cita.id_evento_google)
+        tiene_meet = bool(cita.id_evento_google)
         tiene_historial = historial is not None
  
         sesiones.append({
@@ -3141,7 +3144,7 @@ def detalle_paciente(request, paciente_id):
         })
  
     historiales_huerfanos = HistorialClinico.objects.filter(
-        paciente=paciente, psicologo=psicologo, cita__isnull=True,
+        paciente=paciente, cita__isnull=True, **filtro_profesional,
     ).exclude(id__in=historiales_vinculados_ids).order_by('-fecha_registro')
  
     for h in historiales_huerfanos:
@@ -3157,7 +3160,7 @@ def detalle_paciente(request, paciente_id):
         })
  
     sesiones.sort(key=lambda s: (s['fecha_orden'], s['hora_orden']), reverse=True)
-    total_sesiones = Cita.objects.filter(paciente=paciente, psicologo=psicologo).count()
+    total_sesiones = Cita.objects.filter(paciente=paciente, **filtro_profesional).count()
  
     # =========================================================================
     # 🔥 NUEVO: DATOS DEL IPP PARA LA GRÁFICA
@@ -3732,9 +3735,9 @@ def check_meet_notes(request, cita_id):
         return JsonResponse({'status': 'error', 'message': 'No autorizado'})
 
     try:
-        cita = Cita.objects.get(id=cita_id)
-        if cita.modalidad == 'Presencial':
-            return JsonResponse({'status': 'error', 'message': 'Consulta la grabación presencial en el expediente.'}, status=400)
+        cita = Cita.objects.select_related('psicologo').get(id=cita_id)
+        if not request.user.is_superuser and not (cita.psicologo_id and cita.psicologo.usuario_id == request.user.pk):
+            return JsonResponse({'status': 'error', 'message': 'No autorizado para esta sesión.'}, status=403)
         if not cita.id_evento_google:
             return JsonResponse({'status': 'error', 'message': 'Esta cita no tiene un enlace de Meet registrado.'})
 
@@ -3935,8 +3938,10 @@ def generar_bitacora_automatica_meet(cita_id, log_func=None, origen='automatico'
         if not cita:
             return False, f"Cita #{cita_id} no encontrada."
 
-        if cita.modalidad == 'Presencial':
-            return False, 'Consulta la grabación y revisa la bitácora de audio en el expediente.'
+        if cita.modalidad == 'Presencial' and cita.registro_llegada == 'No Vino':
+            return False, 'La cita está registrada como inasistencia.'
+        if getattr(getattr(cita, 'nota_clinica', None), 'pendiente_revision_audio', False):
+            return False, 'La bitácora del audio requiere revisión del psicólogo.'
 
         # Verificar si ya tiene bitácora con notas
         if hasattr(cita, 'nota_clinica') and cita.nota_clinica and bool(cita.nota_clinica.notas_sesion):
@@ -3948,9 +3953,9 @@ def generar_bitacora_automatica_meet(cita_id, log_func=None, origen='automatico'
 
         if not cita.id_evento_google:
             _reg_log_auto(cita, 'lectura', 'ignorado', 'google_meet', origen=origen,
-                          detalle='Cita sin id_evento_google (presencial o sin Meet). No hay notas de Meet que leer.',
+                          detalle='Cita sin id_evento_google. No hay notas de Meet que leer.',
                           accion_sugerida='Nada que hacer: la sesión no usa Meet.', usuario=usuario)
-            return False, f"Cita #{cita_id} no tiene id_evento_google (posiblemente presencial o sin Meet)."
+            return False, f"Cita #{cita_id} no tiene id_evento_google (sin Meet preparado)."
 
         token_json_str = os.environ.get('GOOGLE_TOKEN_JSON')
         if not token_json_str:
@@ -4043,27 +4048,18 @@ def generar_bitacora_automatica_meet(cita_id, log_func=None, origen='automatico'
         if not notas_sesion:
             notas_sesion = "Sesión clínica documentada mediante sincronización automática de Google Meet."
 
-        # Crear o actualizar HistorialClinico
-        historial, creado = HistorialClinico.objects.get_or_create(
-            cita=cita,
-            defaults={
-                'paciente': cita.paciente,
-                'psicologo': cita.psicologo,
-                'como_llega': datos_ia.get('como_llega', ''),
-                'notas_sesion': notas_sesion,
-                'aprendizaje_paciente': datos_ia.get('aprendizaje_paciente', ''),
-                'como_se_va': datos_ia.get('como_se_va', ''),
-                'recomendaciones': datos_ia.get('recomendaciones', '')
-            }
-        )
-
-        if not creado:
-            # Si ya existía sin notas o como borrador, actualizamos los campos
-            historial.como_llega = datos_ia.get('como_llega', historial.como_llega or '')
-            historial.notas_sesion = notas_sesion
-            historial.aprendizaje_paciente = datos_ia.get('aprendizaje_paciente', historial.aprendizaje_paciente or '')
-            historial.como_se_va = datos_ia.get('como_se_va', historial.como_se_va or '')
-            historial.recomendaciones = datos_ia.get('recomendaciones', historial.recomendaciones or '')
+        # Conservar también notas capturadas mientras Google/Groq respondían.
+        with transaction.atomic():
+            bloqueada = Cita.objects.select_for_update().get(pk=cita.pk)
+            if bloqueada.modalidad == 'Presencial' and bloqueada.registro_llegada == 'No Vino':
+                return False, 'La cita está registrada como inasistencia.'
+            historial, creado = HistorialClinico.objects.select_for_update().get_or_create(
+                cita=cita, defaults={'paciente': cita.paciente, 'psicologo': cita.psicologo, 'notas_sesion': ''})
+            if historial.pendiente_revision_audio:
+                return False, 'La bitácora del audio requiere revisión del psicólogo.'
+            for campo in ('como_llega', 'notas_sesion', 'aprendizaje_paciente', 'como_se_va', 'recomendaciones'):
+                if not (getattr(historial, campo) or '').strip():
+                    setattr(historial, campo, notas_sesion if campo == 'notas_sesion' else datos_ia.get(campo, ''))
             historial.save()
 
         if creado:
@@ -4102,13 +4098,11 @@ def api_generar_bitacora_automatica_meet(request, cita_id):
     Endpoint manual para que el psicólogo pueda solicitar generar la bitácora
     con IA a partir de las notas de Google Meet en cualquier momento.
     """
-    from .orquestador import activo
-    if activo():
-        if request.method != 'POST':
-            return JsonResponse({'status':'error','message':'Utilice POST para solicitar una ejecución.'},status=405)
-        cita = get_object_or_404(Cita, pk=cita_id)
-        if not request.user.is_superuser and (not hasattr(request.user, 'perfil_psicologo') or cita.psicologo_id != request.user.perfil_psicologo.pk):
-            return JsonResponse({'status':'error','message':'No autorizado para esta sesión.'},status=403)
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Utilice POST para solicitar una ejecución.'}, status=405)
+    cita = get_object_or_404(Cita.objects.select_related('psicologo'), pk=cita_id)
+    if not request.user.is_superuser and not (cita.psicologo_id and cita.psicologo.usuario_id == request.user.pk):
+        return JsonResponse({'status': 'error', 'message': 'No autorizado para esta sesión.'}, status=403)
     exito, mensaje = generar_bitacora_automatica_meet(
         cita_id,
         origen='manual',
@@ -4175,7 +4169,7 @@ def procesar_bitacoras_historicas_meet(log_func=None, limite=None):
         # 2. ¿Tiene ID de evento de Google Meet?
         if not cita.id_evento_google:
             sin_evento_google += 1
-            _log(f"⏩ [Cita #{cita.id}] {pac_nom} con {doc_nom} ({f_str} {h_str}) -> SIN ID DE MEET (Presencial o sin Google Calendar).")
+            _log(f"⏩ [Cita #{cita.id}] {pac_nom} con {doc_nom} ({f_str} {h_str}) -> SIN ID DE MEET (pendiente de preparación o sin Google Calendar).")
             continue
 
         _log(f"🔍 [Cita #{cita.id}] {pac_nom} con {doc_nom} ({f_str} {h_str}) -> Evaluando notas en Google Meet...")
@@ -5047,19 +5041,6 @@ def admin_guardar_cita_ajax(request, recepcion=False):
 
         link_final = None
         id_google = None
-        if modalidad_str == 'En línea':
-            datos_meet = generar_link_meet(
-                fecha_obj=fecha_obj,
-                hora_obj=hora_obj,
-                paciente_nombre=paciente_user.first_name,
-                psicologo_nombre=psicologo.usuario.first_name,
-                paciente_email=paciente_user.email,
-                psicologo_email=psicologo.usuario.email
-            )
-            if datos_meet:
-                link_final = datos_meet['link']
-                id_google = datos_meet['id_evento']
-
         es_tectum_param = request.POST.get('es_tectum')
         if es_tectum_param in ['1', 'true', 'True', 'tectum']:
             es_tectum_cita = True
@@ -5094,6 +5075,15 @@ def admin_guardar_cita_ajax(request, recepcion=False):
             es_tectum=es_tectum_cita,
             codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
         )
+
+        if modalidad_str == 'En línea':
+            from .meet_sesiones import asegurar_meet
+            link_final = asegurar_meet(cita.pk)
+            cita.refresh_from_db(fields=['enlace_meet', 'id_evento_google'])
+
+        if modalidad_str == 'Presencial':
+            from .meet_sesiones import asegurar_meet
+            transaction.on_commit(lambda: asegurar_meet(cita.pk), robust=True)
 
         # 🎫 Presencial: correo del Pase de Acceso con el PDF adjunto (la cita
         # administrada tampoco cobra nada, como siempre ha sido aquí).
@@ -7506,6 +7496,12 @@ def _procesar_reporte_de_una_cita_detallado(cita_id, log_func=None, forzar=False
             detalles['etapas'].append({'etapa': 'Validación de Bitácora', 'ok': False, 'detalle': 'Falta la bitácora clínica del psicólogo. El psicólogo tratante aún no ha capturado notas_sesion para esta cita.'})
             _log_envio_ipp_seguro(cita, 'general', 'Envío automático (pipeline)', 'Error', 'Falta la bitácora clínica (notas_sesion vacía): no se genera reporte sin bitácora para evitar documentos vacíos.')
             return False, "Falta bitácora clínica del psicólogo", detalles
+
+        from .flujo_clinico import _ipp
+        if cita.modalidad == 'Presencial' and cita.registro_llegada == 'No Vino':
+            return False, 'La cita está registrada como inasistencia.', detalles
+        if not _ipp(cita):
+            return False, 'Falta el IPP correspondiente a esta sesión.', detalles
 
         _log(f"   🤖 Extrayendo métricas y generando síntesis con IA...")
         try:

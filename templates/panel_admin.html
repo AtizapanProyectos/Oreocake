@@ -929,6 +929,10 @@ body {
         <span class="m-det-val" id="m-telefono" style="font-size: 13px; font-weight: normal;"></span>
       </div>
 
+      <form id="m-meet-presencial" method="post" target="_blank" hidden>
+        {% csrf_token %}
+        <button type="submit" class="btn-primary"><i class="fas fa-video" aria-hidden="true"></i> Iniciar Meet</button>
+      </form>
       <!-- BOTÓN DE GOOGLE MEET (Oculto por defecto) -->
       <div id="m-meet-container" style="margin-top: 24px; text-align: center; display: none;">
         <a href="#" id="m-meet-btn" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; background:var(--teal); color:white; padding:12px 20px; border-radius:12px; text-decoration:none; font-family:var(--fh); font-weight:700; transition: transform 0.2s, box-shadow 0.2s;">
@@ -1138,7 +1142,12 @@ document.addEventListener('DOMContentLoaded', function () {
       const meetContainer = document.getElementById('m-meet-container');
       const meetBtn = document.getElementById('m-meet-btn');
       
-      if (p.enlace_meet && p.enlace_meet.trim() !== '') {
+      const meetPresencial = document.getElementById('m-meet-presencial');
+      meetPresencial.hidden = !((p.modalidad || '') === 'Presencial' && estado === 'Confirmada');
+      meetPresencial.action = "{% url 'iniciar_meet_sesion' 0 %}".replace('/0/', '/' + info.event.id + '/');
+      if (!meetPresencial.hidden) {
+          meetContainer.style.display = 'none';
+      } else if (p.enlace_meet && p.enlace_meet.trim() !== '') {
           meetBtn.href = p.enlace_meet;
           meetContainer.style.display = 'block';
       } else {

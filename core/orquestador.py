@@ -122,7 +122,7 @@ def ejecutar(trabajo, token):
     if etapa in ETAPAS[:4] and nota_valida(cita):
         return {'omitido': 'Nota existente conservada'}
     if etapa in ETAPAS[:4] and not nota_valida(cita):
-        if cita.modalidad == 'Presencial' or not cita.id_evento_google:
+        if not cita.id_evento_google:
             raise Incidencia('nota_manual', 'Se requiere una nota clínica del profesional.', 'revision_manual')
     estado, _ = EstadoFlujoSesion.objects.get_or_create(cita=cita)
     if etapa in ('meet', 'lectura') and ControlOrquestador.objects.filter(clave='google', token='bloqueado').exists():

@@ -332,6 +332,8 @@ def _leer_documentos(adjuntos):
 def _prerrequisitos(cita, tipo):
     if cita.estado not in ('Confirmada', 'Completada') or timezone.now() < _inicio(cita) + timedelta(hours=2):
         raise PasoBloqueado('La sesión debe ser confirmada/completada y cumplir 2 horas desde su inicio.')
+    if cita.modalidad == 'Presencial' and cita.registro_llegada == 'No Vino':
+        raise PasoBloqueado('La cita está registrada como inasistencia.', 'conflicto')
     nota = getattr(cita, 'nota_clinica', None)
     if nota and getattr(nota, 'pendiente_revision_audio', False):
         raise PasoBloqueado('El psicólogo debe revisar la nota de audio antes de continuar.', 'conflicto')

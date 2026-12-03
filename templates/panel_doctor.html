@@ -1243,6 +1243,10 @@ body {
                 {% if cita.evaluacion_servicio %}
                   <span class="pill-badge" style="background:#ccfbf1; color:#0f766e;"><i class="fas fa-clipboard-check"></i> IPP contestado</span>
                 {% endif %}
+                <form method="post" action="{% url 'iniciar_meet_sesion' cita.id %}" target="_blank">
+                  {% csrf_token %}
+                  <button type="submit" class="hbtn hbtn-video"><i class="fas fa-video" aria-hidden="true"></i> Iniciar Meet</button>
+                </form>
               {% elif cita.modalidad != 'Presencial' and cita.enlace_meet %}
                 <a href="{{ cita.enlace_meet }}" target="_blank" class="hbtn hbtn-video"
                    onclick="setTimeout(() => { window.location.href = '{% url 'detalle_paciente' cita.paciente.id %}'; }, 100);">
@@ -1260,7 +1264,9 @@ body {
                  si va dentro, el column 'auto' + align-items:flex-end la
                  desbordan hacia la izquierda tapando al paciente (bug responsive). -->
             <div style="grid-column: 1 / -1; min-width: 0; margin-top: 2px;">
+              <details><summary>Grabación de respaldo</summary>
               {% include 'snippets/grabadora_sesion.html' %}
+              </details>
             </div>
             {% endif %}
 

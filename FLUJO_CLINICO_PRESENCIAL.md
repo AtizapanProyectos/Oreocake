@@ -1,6 +1,26 @@
 # Flujo clínico de citas presenciales
 
-## Transcripción progresiva mediante Django y Groq
+## Flujo principal: Meet y Gemini (03/12/2026)
+
+Las citas presenciales confirmadas preparan un evento en el calendario de HOPE, con `enlace_meet` e `id_evento_google` propios. El paciente conserva su pase, dirección y recordatorios presenciales (2 horas antes para paciente y 10 minutos para psicólogo). No recibe una invitación de Calendar ni debe conectarse a Meet.
+
+El psicólogo pulsa **Iniciar Meet** desde su agenda o la sesión del expediente en su tablet Android. El IPP es independiente y puede contestarse antes o al salir. El bot de `bot_recordatorios.py` recibe `link_meet` desde `/api/citas-hoy/` y entra como en las virtuales. El bot conserva sus mensajes y horarios actuales. La cuenta de Google debe tener habilitada la toma de notas con Gemini y acceso a los documentos generados.
+
+HOPE lee los adjuntos del evento de esa cita y utiliza el mismo procesamiento de Groq de las virtuales para completar los cinco apartados clínicos. Conserva notas existentes y bloquea los borradores de audio pendientes de revisión. El flujo de reportes espera el IPP de la misma cita; una inasistencia registrada como «No Vino» no se procesa. La grabadora descrita abajo queda como respaldo y sus archivos históricos se conservan.
+
+Si falla Google, la cita sigue confirmada. **Iniciar Meet** permite reintentar con permisos del psicólogo asignado o administrador y protección CSRF. La creación usa un identificador estable para recuperar el evento sin duplicarlo; reagendar actualiza el mismo evento. No requiere migraciones.
+
+### Preparación de próximas citas existentes
+
+`python manage.py preparar_meet_presenciales` muestra únicamente las presenciales futuras confirmadas sin enlace o evento completo. No escribe ni envía correos. `--limite` permite acotar el lote (100 por defecto). `--desde YYYY-MM-DD` fija una fecha inicial inclusiva, sin incluir sesiones pasadas.
+
+Después de validar el despliegue, la ejecución explícita es `python manage.py preparar_meet_presenciales --ejecutar`. Crea o recupera reuniones, sin reenviar pases ni confirmaciones. Repetir el comando omite las citas ya preparadas. No modifica sesiones pasadas. Con los settings habituales este comando opera sobre producción; no se ha ejecutado como parte de esta implementación.
+
+### Validación antes de habilitar al equipo
+
+Usar una cita de prueba controlada: abrir su Meet en Android, confirmar que el bot entra y Gemini toma notas, finalizar, verificar que el documento aparece en ese mismo evento y que HOPE puede leerlo. Comprobar los cinco campos en el expediente y la espera del IPP antes de generar o enviar reportes. Esta validación con cuenta y dispositivos reales queda pendiente; las pruebas automatizadas simulan Google y Groq y usan exclusivamente `--settings=hope_project.settings_flujo_test`.
+
+## Respaldo: transcripción progresiva mediante Django y Groq
 
 La grabadora conserva un MediaRecorder para el audio completo y otro para fragmentos independientes de aproximadamente 20 segundos. Django autoriza cada petición con sesión y CSRF, limita cada fragmento a 8 MB y llama a `whisper-large-v3-turbo` con la clave del servidor. No usa SpeechRecognition ni modelos de transcripción locales. La recuperación de audios archivados utiliza FFmpeg únicamente para extraer fragmentos.
 

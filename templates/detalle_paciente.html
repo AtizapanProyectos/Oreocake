@@ -384,6 +384,12 @@
                         </div>
                     </div>
                     <div style="display:flex;align-items:center;gap:10px;">
+                        {% if sesion.cita.modalidad == 'Presencial' and sesion.cita.estado == 'Confirmada' %}
+                        <form method="post" action="{% url 'iniciar_meet_sesion' sesion.cita.id %}" target="_blank" onclick="event.stopPropagation()">
+                            {% csrf_token %}
+                            <button type="submit" class="btn-nueva-bitacora"><i class="fas fa-video" aria-hidden="true"></i> Iniciar Meet</button>
+                        </form>
+                        {% endif %}
                         {% if not sesion.tiene_historial and sesion.cita %}
                         <button class="btn-nueva-bitacora"
                                 style="padding:8px 18px;font-size:13px;box-shadow:none;"
