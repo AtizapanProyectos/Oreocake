@@ -1240,7 +1240,208 @@
           <span><i class="fas fa-headset" style="color: var(--sky-400); margin-right: 6px;"></i> Soporte Beneficios: <a href="https://wa.me/525521130230" target="_blank" style="color: #38bdf8; text-decoration: none; font-weight: 700;">WhatsApp +52 55 2113 0230</a></span>
         </div>
       </div>
+
+      <nav class="inicio-legal-links inicio-legal-links--dark" aria-label="Documentos legales">
+        <a href="#inicioAvisoPrivacidad" data-inicio-legal="inicioAvisoPrivacidad" aria-haspopup="dialog">Aviso de Privacidad</a>
+        <a href="#inicioConsentimiento" data-inicio-legal="inicioConsentimiento" aria-haspopup="dialog">Consentimiento Informado</a>
+      </nav>
     </footer>
+  <style>
+    .inicio-legal-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; margin: 22px auto 0; padding: 0 16px; position: relative; font-size: 0.8rem; line-height: 1.5; color: #526580; }
+    .inicio-legal-links a { display: inline-flex; align-items: center; min-height: 36px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 4px; }
+    .inicio-legal-links a:hover { text-decoration-color: currentColor; }
+    .inicio-legal-links a:focus-visible, .inicio-legal-dialog button:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    .inicio-legal-links--dark { color: #a8b8ce; }
+    .inicio-legal-dialog { box-sizing: border-box; width: min(760px, calc(100% - 32px)); max-height: 85vh; max-height: 85dvh; margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #334155; font-family: inherit; box-shadow: 0 24px 72px rgba(15,23,42,.25); }
+    .inicio-legal-dialog::backdrop { background: rgba(15,23,42,.65); }
+    .inicio-legal-dialog[open] { display: flex; flex-direction: column; }
+    .inicio-legal-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; border-bottom: 1px solid #e2e8f0; }
+    .inicio-legal-header h2 { margin: 0; color: #0f172a; font-family: var(--font-h, inherit); font-size: clamp(1.1rem, 4vw, 1.4rem); line-height: 1.35; }
+    .inicio-legal-header button { flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 8px; border: 0; border-radius: 8px; background: #f1f5f9; color: #334155; font: inherit; font-size: .85rem; cursor: pointer; }
+    .inicio-legal-header button:hover { background: #e2e8f0; }
+    .inicio-legal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px; font-size: .95rem; line-height: 1.75; text-align: left; scrollbar-color: #94a3b8 #f1f5f9; }
+    .inicio-legal-body p { margin: 0 0 16px; }
+    .inicio-legal-body h2 { margin: 28px 0 12px; color: #0f172a; font-size: 1rem; line-height: 1.5; }
+    .inicio-legal-body ul { margin: 0 0 16px; padding-left: 24px; list-style: disc; }
+    .inicio-legal-body li { margin-bottom: 8px; }
+    .inicio-legal-body ::selection { background: #dbeafe; color: #0f172a; }
+    @media (max-width: 480px) { .inicio-legal-header { padding: 16px; } .inicio-legal-body { padding: 20px 16px; } }
+  </style>
+
+  <!-- Documentos públicos de lectura; la firma se realiza en el panel del paciente. -->
+  <dialog id="inicioAvisoPrivacidad" class="inicio-legal-dialog" aria-labelledby="inicioAvisoTitulo">
+    <div class="inicio-legal-header">
+      <h2 id="inicioAvisoTitulo">Aviso de Privacidad</h2>
+      <button type="button" data-inicio-legal-close aria-label="Cerrar aviso de privacidad" autofocus>Cerrar</button>
+    </div>
+    <div class="inicio-legal-body" tabindex="0" role="region" aria-label="Texto del aviso de privacidad">
+      <p><strong>AVISO DE PRIVACIDAD INTEGRAL HOPE</strong></p>
+        <p>En HOPE, con domicilio en Lago Margarita 47, Chapultepec Morales, Granada, Miguel Hidalgo, 11520 Ciudad de
+          México, CDMX, somos responsables del uso, tratamiento y protección de sus datos personales, en cumplimiento
+          con lo dispuesto por la Ley Federal de Protección de Datos Personales en Posesión de los Particulares y demás
+          normativa aplicable.</p>
+        <p>Los datos personales que recabamos de usted serán utilizados para las siguientes finalidades primarias:
+          verificar su identidad, brindarle los servicios contratados, integrar expedientes, dar seguimiento a su
+          proceso, así como cumplir con obligaciones legales y contractuales derivadas de la relación establecida.</p>
+        <p>De manera adicional, utilizaremos su información personal para finalidades secundarias que nos permiten
+          mejorar la calidad del servicio, tales como envío de información sobre servicios, actividades, contenidos,
+          campañas informativas, así como fines de mercadotecnia, publicidad y prospección comercial. Usted puede
+          manifestar en cualquier momento su negativa para el tratamiento de sus datos personales para estas finalidades
+          secundarias, sin que ello afecte la prestación del servicio.</p>
+        <p>Para llevar a cabo las finalidades descritas, podremos recabar datos personales de identificación, datos de
+          contacto, así como información relacionada con la prestación y seguimiento del servicio. HOPE no recaba datos
+          personales sensibles sin su consentimiento expreso.</p>
+        <p>Usted tiene derecho a acceder a sus datos personales que poseemos, conocer el uso que les damos,
+          rectificarlos en caso de ser inexactos o incompletos, cancelarlos cuando considere que no son necesarios para
+          las finalidades señaladas o se estén utilizando de manera indebida, así como oponerse al tratamiento de los
+          mismos para fines específicos. Estos derechos se conocen como derechos ARCO.</p>
+        <p>Para el ejercicio de sus derechos ARCO, deberá enviar una solicitud al correo electrónico
+          <strong>contacto@espaciohope.com</strong>, incluyendo su nombre completo, medio de contacto, identificación
+          oficial, descripción clara de los datos sobre los que desea ejercer algún derecho, así como cualquier elemento
+          que facilite la localización de sus datos. HOPE dará respuesta a su solicitud en un plazo máximo de 15 días
+          hábiles.
+        </p>
+        <p>HOPE podrá transferir sus datos personales sin requerir su consentimiento en los casos previstos por la ley,
+          así como a autoridades competentes cuando sea requerido legalmente. En cualquier otro caso, se solicitará su
+          autorización expresa.</p>
+        <p>Le informamos que en nuestro sitio web utilizamos cookies, web beacons y tecnologías similares para mejorar
+          su experiencia como usuario, analizar tendencias de navegación y ofrecer contenidos personalizados. Los datos
+          recabados a través de estas tecnologías incluyen idioma, región, tipo de navegador, sistema operativo, páginas
+          visitadas y comportamiento de navegación.</p>
+        <p>El presente Aviso de Privacidad puede ser modificado o actualizado en cualquier momento para cumplir con
+          cambios legales o mejorar nuestras prácticas de privacidad. Cualquier modificación será publicada a través de
+          nuestros medios oficiales.</p>
+        <p>Al proporcionar sus datos personales y utilizar nuestros servicios, usted acepta el tratamiento de su
+          información conforme a lo establecido en el presente Aviso de Privacidad.</p>
+    </div>
+  </dialog>
+  <dialog id="inicioConsentimiento" class="inicio-legal-dialog" aria-labelledby="inicioConsentimientoTitulo">
+    <div class="inicio-legal-header">
+      <h2 id="inicioConsentimientoTitulo">Consentimiento Informado</h2>
+      <button type="button" data-inicio-legal-close aria-label="Cerrar consentimiento informado" autofocus>Cerrar</button>
+    </div>
+    <div class="inicio-legal-body" tabindex="0" role="region" aria-label="Texto del consentimiento informado">
+      {% comment %}Versión 3.0. Word actualizado; numeración consecutiva y espacios corregidos. Firma mediante el formulario digital.{% endcomment %}
+<div class="consentimiento-contenido">
+  <h2 class="section-title">1. OBJETIVO DEL DOCUMENTO</h2>
+  <p>El presente consentimiento informado tiene como finalidad brindar información clara sobre las características, alcances, beneficios, riesgos, derechos y responsabilidades relacionadas con el proceso de atención psicológica.</p>
+  <p>La firma de este documento indica que el consultante ha recibido información suficiente sobre el servicio y acepta participar de manera voluntaria en el proceso terapéutico.</p>
+  <h2 class="section-title">2. NATURALEZA DE LA ATENCIÓN PSICOLÓGICA</h2>
+  <p>La atención psicológica es un servicio profesional orientado a la evaluación, comprensión y abordaje de dificultades emocionales, cognitivas, conductuales, interpersonales y de bienestar psicológico.</p>
+  <p>El proceso terapéutico constituye un trabajo colaborativo entre el psicólogo y el consultante, dirigido al logro de objetivos previamente acordados.</p>
+  <p>Se entiende que los resultados pueden variar dependiendo de diversos factores, incluyendo la participación activa del consultante y las características particulares de cada caso.</p>
+  <h2 class="section-title">3. MODELO DE INTERVENCIÓN</h2>
+  <p>La atención se realizará principalmente desde un enfoque Cognitivo-Conductual y de Terapia Breve, basado en evidencia científica.</p>
+  <p>Las intervenciones pueden incluir:</p>
+  <ul>
+    <li>Entrevista clínica.</li>
+    <li>Psicoeducación.</li>
+    <li>Establecimiento de objetivos terapéuticos.</li>
+    <li>Registros psicológicos.</li>
+    <li>Técnicas cognitivas.</li>
+    <li>Técnicas conductuales.</li>
+    <li>Entrenamiento en habilidades.</li>
+    <li>Actividades o tareas entre sesiones.</li>
+    <li>Estrategias de prevención de recaídas.</li>
+  </ul>
+  <h2 class="section-title">4. PARTICIPACIÓN VOLUNTARIA</h2>
+  <p>La participación en el proceso terapéutico es completamente voluntaria.</p>
+  <p>El consultante tiene derecho a:</p>
+  <ul>
+    <li>Solicitar información sobre el tratamiento.</li>
+    <li>Formular preguntas.</li>
+    <li>Expresar dudas o inconformidades.</li>
+    <li>Retirar su consentimiento en cualquier momento.</li>
+    <li>Suspender o concluir el proceso terapéutico cuando lo considere pertinente.</li>
+  </ul>
+  <h2 class="section-title">5. CONTINUIDAD Y CONCLUSIÓN DE LA ATENCIÓN</h2>
+  <p>El proceso de atención psicológica requiere mantener una relación terapéutica basada en el respeto, la colaboración, la comunicación adecuada y el cumplimiento de las normas establecidas por Espacio Hope.</p>
+  <p>El psicólogo, en conjunto con Espacio Hope, podrá determinar la suspensión o conclusión del proceso terapéutico cuando existan circunstancias que impidan mantener condiciones adecuadas para la prestación del servicio, incluyendo, de manera enunciativa mas no limitativa, conductas de agresión, amenazas, faltas de respeto, acoso, hostigamiento, conductas disruptivas, incumplimiento reiterado de las condiciones establecidas para la atención o cualquier otra conducta que comprometa la seguridad, integridad o bienestar del personal, del psicólogo o de otros consultantes.</p>
+  <p>En estos casos, Espacio Hope se reserva el derecho de no dar continuidad a la atención psicológica. Cuando las circunstancias lo permitan y resulte clínicamente pertinente, se podrá orientar al consultante respecto de alternativas de atención profesional.</p>
+  <p>La conclusión del proceso por parte del psicólogo o de Espacio Hope no implica la cancelación de los derechos del consultante respecto de la información que legalmente le corresponda ni afecta las obligaciones de confidencialidad aplicables</p>
+  <h2 class="section-title">6. CONFIDENCIALIDAD</h2>
+  <p>Toda la información proporcionada durante las sesiones será tratada de manera confidencial conforme a los principios éticos y legales aplicables al ejercicio profesional de la psicología.</p>
+  <p>La confidencialidad podrá ser limitada únicamente en los siguientes casos:</p>
+  <ul>
+    <li>Riesgo inminente para la vida o integridad del consultante.</li>
+    <li>Riesgo inminente para terceros.</li>
+    <li>Situaciones de abuso, violencia o maltrato cuando la legislación exija notificación.</li>
+    <li>Requerimiento por autoridad competente.</li>
+    <li>Cualquier otra situación contemplada por la legislación vigente.</li>
+  </ul>
+  <h2 class="section-title">7. REGISTRO CLÍNICO</h2>
+  <p>El psicólogo podrá elaborar notas clínicas y registros necesarios para el seguimiento terapéutico.</p>
+  <p>La información será resguardada de manera confidencial y utilizada únicamente para fines clínicos, administrativos o legales permitidos por la normativa aplicable.</p>
+  <h2 class="section-title">8. USO DE INFORMACIÓN CON FINES DE INVESTIGACIÓN Y ANÁLISIS ESTADÍSTICO</h2>
+  <p>La información obtenida durante el proceso de atención psicológica, incluyendo registros clínicos, Índices de Progreso Psicológico (IPP), evaluaciones, respuestas, resultados y demás información generada durante las sesiones, podrá ser utilizada de manera anonimizada y agregada para fines de investigación psicológica, análisis estadístico, evaluación de resultados y desarrollo de actividades académicas o científicas.</p>
+  <p>Para estos fines, no se utilizarán datos que permitan identificar directamente al consultante, tales como nombre, datos de contacto, domicilio, imágenes, información de identificación personal u otros datos que permitan reconocerlo.</p>
+  <p>La información podrá ser analizada de manera conjunta con la información de otros consultantes para identificar tendencias, patrones, resultados generales o indicadores relacionados con la atención psicológica.</p>
+  <p>El uso de esta información tendrá exclusivamente fines estadísticos, académicos, científicos o de investigación, y no tendrá como finalidad identificar, contactar, evaluar individualmente ni generar consecuencias para el consultante.</p>
+  <p>La autorización para el uso de información con estos fines no modifica el derecho del consultante a la confidencialidad ni las obligaciones de protección y resguardo de la información establecidas en el presente consentimiento y en el Aviso de Privacidad de Espacio Hope.</p>
+  <h2 class="section-title">9. USO DE HERRAMIENTAS DE INTELIGENCIA ARTIFICIAL Y TRANSCRIPCIÓN DE SESIONES</h2>
+  <p>Con el propósito de favorecer el seguimiento y documentación del proceso terapéutico, Espacio Hope podrá utilizar herramientas tecnológicas que permitan realizar la transcripción de las sesiones de atención psicológica.</p>
+  <p>El consultante es informado de que, durante las sesiones, podrá utilizarse una herramienta tecnológica para generar una transcripción del contenido de la sesión. La sesión no será grabada ni se realizará el almacenamiento de archivos de audio o video con fines de seguimiento clínico. El uso de esta herramienta tiene como finalidad facilitar la elaboración de notas, registros y elementos relevantes para el seguimiento del proceso terapéutico por parte del psicólogo.</p>
+  <p>A partir de la información obtenida mediante la transcripción, el psicólogo podrá elaborar notas clínicas y registrar información relevante para valorar la evolución del proceso terapéutico, incluyendo elementos que contribuyan a la elaboración y seguimiento del Índice de Progreso Psicológico (IPP).</p>
+  <p>La utilización de estas herramientas no sustituye el criterio profesional del psicólogo. La información obtenida será revisada y utilizada por el profesional responsable como apoyo para el seguimiento y documentación del proceso terapéutico.</p>
+  <p>Al aceptar el presente consentimiento, el consultante manifiesta haber sido informado y acepta que, durante sus sesiones, pueda realizarse la transcripción del contenido de la sesión mediante herramientas tecnológicas de apoyo, así como la elaboración de notas y registros derivados de dicha información para fines de seguimiento psicológico.</p>
+  <h2 class="section-title">10. PROTECCIÓN DE DATOS PERSONALES</h2>
+  <p>Los datos personales y la información proporcionada durante el proceso de atención psicológica serán tratados y resguardados conforme al Aviso de Privacidad de Espacio Hope y a la legislación aplicable en materia de protección de datos personales.</p>
+  <p>El acceso a dicha información estará limitado al personal autorizado que requiera conocerla para la prestación, seguimiento y administración de los servicios psicológicos.</p>
+  <p>El consultante manifiesta haber sido informado sobre el tratamiento de sus datos personales y reconoce que podrá consultar el Aviso de Privacidad de Espacio Hope para conocer las finalidades, medios y condiciones aplicables al tratamiento de su información.</p>
+  <h2 class="section-title">11. SESIONES Y ASISTENCIA</h2>
+  <p>La duración habitual de cada sesión será de aproximadamente 50 minutos.</p>
+  <p>El consultante se compromete a asistir puntualmente a las sesiones programadas y a informar oportunamente cualquier cancelación o solicitud de reprogramación conforme a las políticas de la clínica.</p>
+  <p>Política de cancelación y Re-agendamiento:</p>
+  <p>En caso de requerir la reprogramación de una sesión, el consultante deberá notificarlo con al menos 24 horas de anticipación respecto de la fecha y hora originalmente programadas. Cuando la solicitud se realice dentro de este plazo, la sesión podrá ser reprogramada sin generar un nuevo cobro, sujeto a la disponibilidad de horarios.</p>
+  <p>Cuando el consultante no notifique la cancelación o solicitud de reprogramación con al menos 24 horas de anticipación, la sesión se considerará como utilizada y, en caso de solicitar una nueva cita, será necesario realizar el pago correspondiente a una nueva sesión, solo puede reprogramarse una vez en caso de querer reprogramar una segunda vez, tendría que realizarse el pago nuevamente.</p>
+  <p>Lo anterior podrá estar sujeto a consideración de Espacio Hope en casos excepcionales o situaciones de fuerza mayor debidamente justificadas.</p>
+  <h2 class="section-title">12. COMUNICACIÓN ENTRE SESIONES</h2>
+  <p>La comunicación fuera de sesión tendrá fines principalmente administrativos o de coordinación.</p>
+  <p>La atención psicológica no constituye un servicio de emergencia.</p>
+  <p>En caso de crisis psicológica, psiquiátrica o médica, el consultante deberá contactar a los servicios de emergencia correspondientes o acudir a la institución de salud más cercana.</p>
+  <h2 class="section-title">13. AUTORIZACIÓN PARA TELEPSICOLOGÍA</h2>
+  <p>Acepto recibir atención psicológica mediante medios virtuales cuando sea necesario.</p>
+  <p>Comprendo las limitaciones tecnológicas que pueden afectar la calidad de la comunicación.</p>
+  <p>Me comprometo a procurar un espacio privado durante las sesiones virtuales.</p>
+  <h2 class="section-title">14. DECLARACIÓN DE CONSENTIMIENTO</h2>
+  <p>Declaro que:</p>
+  <ul>
+    <li>He leído este documento en su totalidad.</li>
+    <li>He recibido información suficiente sobre el servicio psicológico.</li>
+    <li>He tenido oportunidad de realizar preguntas.</li>
+    <li>Comprendo los alcances y límites de la confidencialidad.</li>
+    <li>Comprendo los beneficios y riesgos potenciales del proceso terapéutico.</li>
+    <li>Acepto participar voluntariamente en el proceso de atención psicológica.</li>
+    <li>He sido informado sobre el uso de herramientas tecnológicas de apoyo para la transcripción de las sesiones y acepto su utilización para la elaboración de notas y seguimiento de mi proceso psicológico.</li>
+    <li>Comprendo y acepto que la información generada durante mi proceso de atención psicológica pueda utilizarse, de manera anonimizada y agregada, para fines estadísticos, académicos, científicos o de investigación, sin que se utilicen datos que permitan identificarme directamente.</li>
+    <li>Comprendo y acepto las políticas de asistencia, cancelación y reprogramación establecidas por Espacio Hope.</li>
+    <li>Comprendo que el proceso terapéutico podrá ser suspendido o concluido por el psicólogo o por Espacio Hope cuando existan circunstancias que impidan mantener condiciones adecuadas para la prestación del servicio.</li>
+  </ul>
+</div>
+    </div>
+  </dialog>
+  <script>
+    (() => {
+      document.querySelectorAll('[data-inicio-legal]').forEach(link => {
+        link.addEventListener('click', event => {
+          event.preventDefault();
+          const dialog = document.getElementById(link.dataset.inicioLegal);
+          if (!dialog.open) {
+            dialog.showModal();
+            dialog.querySelector('.inicio-legal-body').scrollTop = 0;
+          }
+        });
+      });
+      document.querySelectorAll('.inicio-legal-dialog').forEach(dialog => {
+        dialog.querySelector('[data-inicio-legal-close]').addEventListener('click', () => dialog.close());
+        dialog.addEventListener('click', event => {
+          const rect = dialog.getBoundingClientRect();
+          if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
+        });
+      });
+    })();
+  </script>
+
 
   </main>
 
@@ -1356,7 +1557,7 @@
                 <label style="font-size: 0.82rem; font-weight: 700; color: var(--slate-500); margin-bottom: 6px; display: block; text-transform: uppercase; letter-spacing: 0.8px;">Teléfono *</label>
                 <div style="position: relative;">
                   <i class="fas fa-phone" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 1.1rem;"></i>
-                  <input type="tel" name="telefono" style="width: 100%; padding: 14px 16px 14px 46px; border-radius: 12px; border: 1.5px solid #cbd5e1; font-size: 0.95rem; font-family: var(--font-b); outline: none;" placeholder="A 10 dígitos" required>
+                  <input type="tel" name="telefono" style="width: 100%; padding: 14px 16px 14px 46px; border-radius: 12px; border: 1.5px solid #cbd5e1; font-size: 0.95rem; font-family: var(--font-b); outline: none;" placeholder="A 10 dígitos" required minlength="7" maxlength="20" autocomplete="tel" inputmode="tel">
                 </div>
               </div>
               <div style="flex: 1; min-width: 180px;">
