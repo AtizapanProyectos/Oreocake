@@ -1,5 +1,27 @@
 # DOCUMENTACIÓN EXHAUSTIVA — ESPACIO HOPE (Django monolítico)
 
+## Fix: métricas emocionales TECTUM con método único (03/12/2026)
+
+- Antecedente: en `/panel-admin/tectum-bienestar/?mes=11&anio=2026&refresh=1`,
+  «Actualizar lectura» alternaba distribuciones distintas sobre las mismas 23
+  bitácoras de noviembre. Groq clasificaba las emociones cuando respondía; al
+  fallar o agotarse el límite de consultas, se utilizaban palabras clave. Las
+  diferencias provenían del método, no de cambios en las citas del periodo.
+- Criterio confirmado por el usuario: gráficas, causas, conteos, porcentajes y
+  hallazgos se calculan siempre con las mismas reglas de palabras clave, con
+  o sin IA. Groq solo añade comentarios y hasta tres alertas/sugerencias de
+  seguimiento debajo de la gráfica; nunca cambia sus categorías ni métricas.
+- «Actualizar lectura» puede renovar esos comentarios. Una falla de Groq,
+  respuesta inválida, pérdida de caché o límite de consultas mantiene todas
+  las métricas disponibles. La caché guarda únicamente los comentarios y se
+  invalida al cambiar el contenido o la semana de las notas analizadas.
+- Se descarta la propuesta inicial de congelar clasificaciones hechas por IA:
+  la estabilidad procede de un cálculo común y reproducible. No se requieren
+  migraciones, archivos de lecturas ni modificaciones de datos históricos.
+- Validación: 20 pruebas entre `core.test_sentimiento_tectum` y
+  `core.test_acceso_bienestar_tectum`, exclusivamente con
+  `--settings=hope_project.settings_flujo_test` (SQLite aislado de Railway).
+
 ## Pacientes de Recepción (27/11/2026)
 
 - `/recep-59/pacientes/` es el directorio completo con cuenta de usuario,

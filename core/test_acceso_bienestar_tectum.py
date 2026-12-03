@@ -176,9 +176,8 @@ class AccesoBienestarTectumTests(TestCase):
         self.assertContains(panel_tectum, 'Cerrar sesión')
         self.assertNotContains(panel_hope, 'Cerrar sesión')
 
-        clasificacion = {'clasificaciones': [
-            {'id': f'b{self.cita.pk}', 'emocion': 'Estrés', 'manifestacion': 'Sobrecarga laboral'},
-        ]}
+        clasificacion = {'sintesis': 'Se observa sobrecarga laboral que conviene seguir atendiendo.',
+                         'alertas': ['Revisar las cargas de trabajo.']}
         with patch('core.panel_bienestar_tectum._llamar_groq', return_value=(json.dumps(clasificacion), 'prueba', 0, 0)) as groq:
             ia_hope = direccion.get(self.sentimiento, filtros)
             ia_tectum = self.client.get(self.sentimiento, filtros)
