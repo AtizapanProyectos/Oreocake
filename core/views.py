@@ -1120,6 +1120,7 @@ COLABORADORES_TECTUM = {
     'sarahi0811cov@gmail.com',
     'kevinsegundo285@gmail.com',
     'cmechegaray@gmail.com',
+    'cmecheagaray@gmail.com',
     'juanrepettot@gmail.com',
     'lic.jm.garay@gmail.com',
     # 'correo.ana.gabriela@...',  # ← agregar en noviembre
