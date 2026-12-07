@@ -58,6 +58,22 @@ class AgendaRecepcionTests(TestCase):
         return {'accion':'reagendar','cita':self.cita.pk,'version':agenda.version(agenda.ficha(self.cita)),
                 'citas':[{'id':self.cita.pk,'fecha':str(self.fecha),'hora':hora}], 'acepta_carga':True}
 
+    def test_reagenda_sin_anticipacion_ni_excepcion_de_plazos(self):
+        ahora = agenda.inicio(self.cita) - timedelta(minutes=15)
+        with patch('django.utils.timezone.now', return_value=ahora):
+            respuesta = self.post(self.reagendo())
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+        self.cita.refresh_from_db()
+        self.assertEqual(self.cita.hora, time(11))
+
+    def test_reagenda_mas_alla_de_90_dias_sin_excepcion(self):
+        datos = self.reagendo()
+        datos['citas'][0]['fecha'] = str(self.fecha + timedelta(days=100))
+        respuesta = self.post(datos)
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+        self.cita.refresh_from_db()
+        self.assertEqual(self.cita.fecha, self.fecha + timedelta(days=100))
+
     def test_permisos_y_csrf(self):
         for usuario in (None,self.paciente,self.origen.usuario):
             c=Client()

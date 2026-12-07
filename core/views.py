@@ -1868,7 +1868,9 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
                 ).first()
                 if existente:
                     return _respuesta_cita(existente, request)
-            if inicio < ahora + timedelta(hours=2) or fecha_obj > ahora.date() + timedelta(days=90):
+            if es_recepcion and inicio <= ahora:
+                return JsonResponse({'status': 'error', 'message': 'No se permiten horarios pasados.'}, status=400)
+            if not es_recepcion and (inicio < ahora + timedelta(hours=2) or fecha_obj > ahora.date() + timedelta(days=90)):
                 return JsonResponse({'status': 'error', 'message': 'Elige un horario con dos horas de anticipación dentro de los próximos 90 días.'}, status=400)
             if not pago_presencial:
                 User.objects.select_for_update().get(pk=paciente.pk)

@@ -242,8 +242,7 @@ def transferir(request, op, data):
     administrativo = doctor_administrativo(destino)
     for c in citas:
         x = por_id[c.pk]
-        f, h = agenda.validar_destino(c, administrativo, x['fecha'], x['hora'], excluir,
-            data.get('excepcion_plazo') is True)
+        f, h = agenda.validar_destino(c, administrativo, x['fecha'], x['hora'], excluir)
         instante = datetime.combine(f, h)
         if any(abs((instante - i).total_seconds()) < 3600 for i in elegidas):
             raise agenda.ErrorAgenda('Dos citas del traslado se superponen.', 409)

@@ -352,16 +352,13 @@ def filtrar_intervalos(doctor, paciente, servicio, dias, excluir=(), ocupadas=No
     return resultado
 
 
-def validar_destino(cita, doctor, fecha, hora, excluir, excepcion):
+def validar_destino(cita, doctor, fecha, hora, excluir):
     from .views import parsear_hora_flexible
     f, h = date.fromisoformat(fecha), parsear_hora_flexible(hora)
     destino = timezone.make_aware(datetime.combine(f, h))
     ahora = timezone.localtime()
     if destino <= ahora:
         raise ErrorAgenda('No se permiten horarios pasados.')
-    fuera = destino < ahora + timedelta(hours=2) or f > ahora.date() + timedelta(days=90)
-    if fuera and not excepcion:
-        raise ErrorAgenda('Este horario requiere confirmar la excepción de plazos.')
     libres = slots(doctor, f, f, cita.tipo_sesion, cita.modalidad, excluir, paciente=cita.paciente)
     libres = filtrar_intervalos(doctor, cita.paciente, cita.tipo_sesion, libres, excluir)
     if h.strftime('%H:%M') not in libres.get(str(f), []):
@@ -424,8 +421,6 @@ def cambios_citas(request, op, data):
         if destino is None:
             raise ErrorAgenda('La cita no tiene terapeuta.')
         citas, servicio = [cita], cita.tipo_sesion
-        if inicio(cita) - timezone.now() < timedelta(hours=1) and data.get('excepcion_plazo') is not True:
-            raise ErrorAgenda('Debes confirmar la excepción: falta menos de una hora para la cita.')
     propuestas = data.get('citas', [])
     if not isinstance(propuestas, list) or len(propuestas) != len(citas):
         raise ErrorAgenda('Debes revisar el destino de todas las citas y reservas futuras.')
@@ -442,7 +437,7 @@ def cambios_citas(request, op, data):
     excluir = [c.pk for c in citas]
     for cita in citas:
         p = por_id[cita.pk]
-        f, h = validar_destino(cita, destino, p['fecha'], p['hora'], excluir, data.get('excepcion_plazo') is True)
+        f, h = validar_destino(cita, destino, p['fecha'], p['hora'], excluir)
         if (f, h) in elegidas:
             raise ErrorAgenda('Dos citas del traslado usan el mismo horario.', 409)
         elegidas.add((f, h))

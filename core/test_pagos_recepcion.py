@@ -35,6 +35,47 @@ class PagosRecepcionTests(TestCase):
         self.client.force_login(self.recepcion)
 
     @patch('core.views._notificar_cita_paciente')
+    def test_recepcion_agenda_sin_anticipacion_minima(self, notificar):
+        from datetime import datetime
+        for modalidad in ('Presencial', 'En línea'):
+            for hora, metodo in (('10:00', 'efectivo'), ('11:00', 'clip_presencial'), ('12:00', None)):
+                with self.subTest(modalidad=modalidad, metodo=metodo):
+                    Cita.objects.all().delete()
+                    inicio = timezone.make_aware(datetime.fromisoformat(self.datos['fecha'] + 'T' + hora))
+                    datos = {**self.datos, 'hora': hora, 'modalidad': modalidad, 'es_tectum': '0'}
+                    if metodo:
+                        datos['metodo_pago_presencial'] = metodo
+                    else:
+                        datos['orden'] = 'ORDENPRESENCIAL' if modalidad == 'Presencial' else 'ORDENONLINE'
+                    with patch('django.utils.timezone.now', return_value=inicio - timedelta(minutes=15)):
+                        ruta = 'recepcion_confirmar_cita' if metodo else 'recepcion_reservar_paypal_manual'
+                        respuesta = self.client.post(reverse(ruta), datos)
+                    self.assertEqual(respuesta.json()['status'], 'success', respuesta.content)
+                    self.assertTrue(Cita.objects.filter(fecha=self.datos['fecha'], hora=hora).exists())
+
+    @patch('core.views._notificar_cita_paciente')
+    def test_recepcion_agenda_mas_alla_de_90_dias(self, notificar):
+        from datetime import date, datetime, time
+        fecha = date.fromisoformat(self.datos['fecha'])
+        ahora = timezone.make_aware(datetime.combine(fecha - timedelta(days=100), time(9)))
+        with patch('django.utils.timezone.now', return_value=ahora):
+            respuesta = self.client.post(reverse('recepcion_confirmar_cita'), {
+                **self.datos, 'modalidad': 'Presencial', 'es_tectum': '0', 'metodo_pago_presencial': 'efectivo',
+            })
+        self.assertEqual(respuesta.json()['status'], 'success', respuesta.content)
+
+    def test_recepcion_no_agenda_en_el_pasado(self):
+        from datetime import datetime
+        inicio = timezone.make_aware(datetime.fromisoformat(self.datos['fecha'] + 'T10:00'))
+        with patch('django.utils.timezone.now', return_value=inicio + timedelta(minutes=1)):
+            respuesta = self.client.post(reverse('recepcion_confirmar_cita'), {
+                **self.datos, 'modalidad': 'Presencial', 'es_tectum': '0', 'metodo_pago_presencial': 'efectivo',
+            })
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn('pasados', respuesta.json()['message'])
+        self.assertFalse(Cita.objects.exists())
+
+    @patch('core.views._notificar_cita_paciente')
     @patch('core.pagos_paypal.capturar_orden', side_effect=['CAPTURA0', 'CAPTURA1'])
     @patch('core.pagos_paypal._orden')
     def test_confirma_y_notifica_una_vez_por_modalidad(self, crear, capturar, notificar):
