@@ -202,7 +202,7 @@
                     ...seleccion.map((c, i) => (i + 1) + '. ' + c.fecha + ' a las ' + c.hora + ' (CDMX)'),
                     'Total: ' + $('total').textContent,
                     'Enviaré mi comprobante. Solicito revisión y confirmación de las cuatro citas, sujetas a disponibilidad.'].join('\n');
-                $('whatsapp').href = 'https://wa.me/525521130230?text=' + encodeURIComponent(texto);
+                $('whatsapp').href = 'https://wa.me/5215611992220?text=' + encodeURIComponent(texto);
             }
             if (!$('paypal').hidden) renderPayPal();
         }
