@@ -1,5 +1,14 @@
 {% load static hope_assets %}
 <link rel="stylesheet" href="{% versioned_static 'css/plan_mensual.css' %}">
+{% if plan_recepcion %}
+<section class="hpa-card hpa-plan" aria-labelledby="pm-banner-titulo">
+    <h2 id="pm-banner-titulo">Plan mensual · 4 citas</h2>
+    <p>Reserva cuatro sesiones en fechas distintas dentro de 30 días, con un mismo terapeuta.</p>
+    <p>Esta opción confirma las cuatro citas juntas, sin generar un cobro. Disponible para pacientes HOPE.</p>
+    <button type="button" id="hpa-plan-abrir" class="pm-btn" data-pm-abrir="admin" aria-describedby="hpa-plan-ayuda" disabled>Elegir las 4 fechas del paciente</button>
+    <p id="hpa-plan-ayuda" class="hpa-ayuda" role="status">Primero busca y selecciona un paciente HOPE.</p>
+</section>
+{% else %}
 <section class="pm-banner" aria-labelledby="pm-banner-titulo">
     <div class="pm-banner-main">
         <div class="pm-banner-copy">
@@ -37,6 +46,7 @@
     </div>
     <p id="pm-pendiente-aviso" class="pm-banner-pending" hidden>Tienes un plan pendiente. <button type="button" class="pm-link" data-pm-abrir="recuperar">Retomar mi plan</button></p>
 </section>
+{% endif %}
 <dialog id="pm-dialog" class="pm-dialog" aria-labelledby="pm-titulo"
     data-admin="{{ plan_admin|yesno:'true,false' }}" data-usuario="{{ request.user.pk }}"
     data-disponibilidad="{% url 'plan_mensual_disponibilidad' %}"
@@ -44,7 +54,7 @@
     data-estado="{% url 'plan_mensual_estado' %}"
     data-actualizar="{% url 'plan_mensual_actualizar' %}">
     <header class="pm-dialog-header">
-        <div class="pm-dialog-title"><span class="pm-plan-badge">PLAN MENSUAL</span><h2 id="pm-titulo">Tu mes, tu espacio</h2><p>Cuatro encuentros para darle continuidad a tu proceso.</p></div>
+        <div class="pm-dialog-title"><span class="pm-plan-badge">PLAN MENSUAL</span><h2 id="pm-titulo">{% if plan_recepcion %}Agendar plan mensual{% else %}Tu mes, tu espacio{% endif %}</h2><p>{% if plan_recepcion %}Elige cuatro fechas para el paciente. Se confirman juntas, sin generar un cobro.{% else %}Cuatro encuentros para darle continuidad a tu proceso.{% endif %}</p></div>
         <img class="pm-modal-logo" src="{% static 'img/logo_hope_principal.png' %}" alt="HOPE" width="125" height="48">
         <button type="button" id="pm-cerrar" class="pm-cerrar" aria-label="Cerrar plan mensual"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </header>
@@ -52,10 +62,10 @@
     <div class="pm-modal-layout">
         <div id="pm-config" class="pm-booking">
             <div class="pm-campos pm-settings">
-                <label for="pm-servicio">Tu tipo de sesión<select id="pm-servicio"><option value="individual">Individual</option><option value="pareja">En pareja</option><option value="familiar">Familiar</option></select></label>
+                <label for="pm-servicio">{% if plan_recepcion %}Tipo de sesión del paciente{% else %}Tu tipo de sesión{% endif %}<select id="pm-servicio"><option value="individual">Individual</option><option value="pareja">En pareja</option><option value="familiar">Familiar</option></select></label>
                 <label id="pm-integrantes-label" for="pm-integrantes" hidden>Integrantes<input id="pm-integrantes" type="number" min="2" max="32767" value="2"></label>
             </div>
-            <fieldset class="pm-modality"><legend>¿Dónde nos encontramos?</legend>
+            <fieldset class="pm-modality"><legend>{% if plan_recepcion %}Modalidad de las cuatro sesiones{% else %}¿Dónde nos encontramos?{% endif %}</legend>
                 <input type="hidden" id="pm-modalidad" value="En línea">
                 <div class="pm-modality-options">
                     <button type="button" data-pm-modalidad="Presencial" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg><span>Presencial<small>Nos vemos en HOPE</small></span></button>

@@ -156,6 +156,10 @@
 .hpa-select{width:100%;height:48px;padding:0 18px;border-radius:99px;border:2px solid transparent;font:600 15px var(--fb);color:var(--ink);background:var(--bg)}
 .hpa-select:focus{outline:none;border-color:var(--purple)}
 .hpa-ayuda{margin-top:10px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.hpa-plan h2{margin-bottom:12px}
+.hpa-plan p{line-height:1.55;margin:0 0 12px}
+.hpa-plan .pm-btn{width:100%;margin-top:4px}
+.hpa-plan .hpa-ayuda{margin:10px 0 0}
 
 .hpa-resumen{position:relative;overflow:hidden;padding:26px;border-radius:34px;background:#fff;color:var(--ink);border:1px solid var(--line)}
 .hpa-resumen h2{color:var(--ink);margin-bottom:14px}
@@ -318,6 +322,8 @@
               <button type="button" class="hpa-mini" id="hpa-cambiar-paciente">Cambiar</button>
             </div>
           </section>
+
+          {% include 'includes/plan_mensual.html' with plan_admin=True plan_recepcion=True %}
 
           <section class="hpa-card hpa-disabled" id="hpa-card-convenio" aria-labelledby="hpa-t2">
             <h2 id="hpa-t2"><span class="hpa-paso" aria-hidden="true">2</span>Convenio o plataforma</h2>
@@ -551,6 +557,21 @@ document.addEventListener('DOMContentLoaded', function () {
 
     let esTectumSeleccionado = false;
     let nombrePaciente = '';
+    let esTectumPaciente = false;
+    let esBeneficiosPaciente = false;
+    window.contextoPlanMensualAdmin = () => ({
+        pacienteId, nombre: nombrePaciente, tipoSesion, modalidad, integrantesFamilia,
+        esTectum: esTectumSeleccionado || esTectumPaciente, esBeneficios: esBeneficiosPaciente,
+    });
+
+    function actualizarPlanMensual() {
+        const disponible = pacienteId && !esTectumSeleccionado && !esTectumPaciente && !esBeneficiosPaciente;
+        document.getElementById('hpa-plan-abrir').disabled = !disponible;
+        document.getElementById('hpa-plan-ayuda').textContent = !pacienteId
+            ? 'Primero busca y selecciona un paciente HOPE.'
+            : disponible ? 'Se usará el paciente, tipo de sesión y modalidad seleccionados. Revisa las cuatro fechas antes de confirmar.'
+            : 'El plan mensual solo está disponible para pacientes HOPE; no aplica a TECTUM.';
+    }
 
     function esc(s) {
         const d = document.createElement('div');
@@ -602,6 +623,7 @@ document.addEventListener('DOMContentLoaded', function () {
             notaCobro.textContent = 'El pago se procesa antes de confirmar.';
         }
         actualizarResumen();
+        actualizarPlanMensual();
     };
 
     // 💳 Cambio de forma de pago (radio dentro de la caja de pago)
@@ -723,6 +745,8 @@ document.addEventListener('DOMContentLoaded', function () {
         seleccionarAnimo('');
         pacienteId = p.id;
         nombrePaciente = p.nombre || '';
+        esTectumPaciente = Boolean(p.es_tectum);
+        esBeneficiosPaciente = Boolean(p.es_beneficios);
         document.getElementById('hpa-paciente-nombre').textContent = p.nombre;
         document.getElementById('hpa-paciente-email').textContent = p.email || 'Sin correo';
         document.getElementById('hpa-paciente-ini').textContent = iniciales(p.nombre);
@@ -745,6 +769,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
     document.getElementById('hpa-cambiar-paciente').addEventListener('click', function () {
         pacienteId = null;
+        esTectumPaciente = false;
+        esBeneficiosPaciente = false;
         seleccionarAnimo('');
         nombrePaciente = '';
         pacienteElegidoBox.classList.remove('activo');
