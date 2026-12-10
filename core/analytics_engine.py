@@ -232,6 +232,7 @@ def _coleccion_pacientes():
             'nombre': (perfil.nombre or (user.first_name if user else '') or
                        (user.username if user else 'Paciente')),
             'email': user.email if user else '',
+            'telefono': perfil.telefono or '',
             'fecha_registro': user.date_joined.isoformat() if user else None,
             'date_joined': user.date_joined if user else None,
             'es_tectum': perfil.es_tectum,
@@ -517,6 +518,7 @@ def Proximas_Citas(psicologo_id=None, desde_pagina=1, per_page=25, lista=None):
                           info['primera'] >= hoy and info['total'] == 1)
         filas.append({
             'paciente': nombre_p,
+            'telefono': perfil_pac.telefono or '' if perfil_pac else '',
             'psicologo': psi or 'Por asignar',
             'fecha': c.fecha.isoformat(),
             'hora': c.hora.strftime('%I:%M %p') if c.hora else '',
@@ -605,6 +607,7 @@ def Listado_Pacientes(vista='nuevos', page=1, per_page=25,
             'id': p['id'],
             'nombre': p['nombre'],
             'email': p['email'],
+            'telefono': p['telefono'],
             'fecha_registro': p['fecha_registro'],
             'preferencia': p['preferencia'],
             'psicologo': p['psicologo']['nombre'] if p['psicologo'] else None,
@@ -1097,8 +1100,8 @@ def Filas_Exportacion(vista, psicologo_id=None, desde=None, hasta=None):
     if vista == 'programados':
         citas = _proximas_citas_base(psicologo_id)[:LIMITE]
         data = Proximas_Citas(lista=citas, desde_pagina=1, per_page=LIMITE)
-        headers = ['Paciente', 'Psicologo', 'Fecha', 'Hora', 'Tipo sesion', 'Modalidad', 'Primera sesion']
-        rows = [[f['paciente'], f['psicologo'], f['fecha'], f['hora'], f['tipo'],
+        headers = ['Paciente', 'Telefono', 'Psicologo', 'Fecha', 'Hora', 'Tipo sesion', 'Modalidad', 'Primera sesion']
+        rows = [[f['paciente'], f['telefono'], f['psicologo'], f['fecha'], f['hora'], f['tipo'],
                  f['modalidad'], 'Si' if f['es_primera'] else 'No'] for f in data['filas']]
         return headers, rows
 
@@ -1125,13 +1128,13 @@ def Filas_Exportacion(vista, psicologo_id=None, desde=None, hasta=None):
     # Listados de pacientes: nuevos / activos / atencion
     data = Listado_Pacientes(vista=vista, page=1, per_page=LIMITE,
                              psicologo_id=psicologo_id)
-    headers = ['ID', 'Nombre', 'Email', 'Fecha registro', 'Preferencia', 'Psicologo asignado',
+    headers = ['ID', 'Nombre', 'Email', 'Telefono', 'Fecha registro', 'Preferencia', 'Psicologo asignado',
                'Primera cita', 'Ultima sesion', 'Proxima cita', 'Citas totales', 'Estado']
     if vista == 'atencion':
         headers.append('Motivo')
     rows = []
     for f in data['filas']:
-        row = [f['id'], f['nombre'], f['email'], f['fecha_registro'], f['preferencia'],
+        row = [f['id'], f['nombre'], f['email'], f['telefono'], f['fecha_registro'], f['preferencia'],
                f['psicologo'] or 'Sin asignar', f['primera'] or '', f['ultima'] or '',
                f['proxima'] or '', f['citas_total'], f['estado_label']]
         if vista == 'atencion':
