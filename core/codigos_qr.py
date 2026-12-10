@@ -32,27 +32,27 @@ POR_PAGINA = 12
 solo_admin = user_passes_test(lambda usuario: usuario.is_superuser, login_url='/')
 
 
-def destino_hope(valor):
+def validar_destino(valor):
     if '\\' in valor or any(ord(caracter) < 32 or ord(caracter) == 127 for caracter in valor):
-        raise forms.ValidationError('Usa un enlace HTTPS de Espacio HOPE.')
-    validar_https = URLValidator(schemes=['https'])
-    validar_https(valor)
+        raise forms.ValidationError('Usa un enlace HTTP o HTTPS válido.')
+    URLValidator(schemes=['http', 'https'])(valor)
     try:
         url = urlsplit(valor)
-        valido = url.hostname in DOMINIOS_HOPE and url.port in (None, 443)
+        valido = bool(url.hostname) and url.port != 0
     except ValueError:
         valido = False
     if not valido or url.username is not None or url.password is not None:
-        raise forms.ValidationError('Usa un enlace HTTPS de un dominio oficial de Espacio HOPE.')
-    if posixpath.normpath(unquote(url.path)).lstrip('/').split('/', 1)[0] == 'qr':
-        raise forms.ValidationError('Usa la página de destino de HOPE en lugar de otro enlace de seguimiento.')
+        raise forms.ValidationError('Usa un enlace HTTP o HTTPS válido, sin usuario ni contraseña.')
+    if (url.hostname in DOMINIOS_HOPE
+            and posixpath.normpath(unquote(url.path)).lstrip('/').split('/', 1)[0] == 'qr'):
+        raise forms.ValidationError('Usa la página de destino en lugar de otro enlace de seguimiento de HOPE.')
     return valor
 
 
 class CodigoQRForm(forms.ModelForm):
     destino = forms.CharField(
         label='Enlace de destino', max_length=2048,
-        widget=forms.URLInput(attrs={'placeholder': 'https://espaciohope.com/donaciones/'}),
+        widget=forms.URLInput(attrs={'placeholder': 'https://ejemplo.com/'}),
     )
 
     class Meta:
@@ -61,7 +61,7 @@ class CodigoQRForm(forms.ModelForm):
         widgets = {'nombre': forms.TextInput(attrs={'placeholder': 'Ej. Campaña Dona una terapia'})}
 
     def clean_destino(self):
-        return destino_hope(self.cleaned_data['destino'])
+        return validar_destino(self.cleaned_data['destino'])
 
 
 def enlace_publico(codigo, directo=False):
@@ -141,7 +141,7 @@ def abrir(request, codigo, directo=False):
     activos = CodigoQRHope.objects.filter(codigo=codigo, activo=True)
     destino = get_object_or_404(activos.only('destino')).destino
     try:
-        destino = destino_hope(destino)
+        destino = validar_destino(destino)
     except forms.ValidationError as error:
         raise Http404 from error
     if request.method == 'GET':

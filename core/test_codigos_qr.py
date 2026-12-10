@@ -68,13 +68,34 @@ class CodigosQRTests(TestCase):
             'codigos': [{'codigo': str(self.codigo.codigo), 'escaneos': 2, 'visitas_directas': 1}],
         })
 
-    def test_bloquea_destinos_fuera_de_hope_y_enlaces_de_seguimiento(self):
+    def test_acepta_destinos_externos_y_conserva_los_conteos(self):
         self.client.force_login(self.admin)
         for destino in (
+            'https://ejemplo.test/campana?origen=qr#registro',
+            'http://ejemplo.test/',
+            'https://ejemplo.test:8080/qr/campana/',
             'http://espaciohope.com/',
-            'https://espaciohope.com.ejemplo.test/',
+        ):
+            with self.subTest(destino=destino):
+                respuesta = self.client.post(self.panel, {
+                    'nombre': 'Externo', 'destino': destino, 'color': 'negro',
+                })
+                self.assertEqual(respuesta.status_code, 302)
+                codigo = CodigoQRHope.objects.get(destino=destino)
+                for nombre in ('qr_hope_escaneo', 'qr_hope_directo'):
+                    respuesta = self.client.get(reverse(nombre, args=[codigo.codigo]))
+                    self.assertRedirects(respuesta, destino, fetch_redirect_response=False)
+                codigo.refresh_from_db()
+                self.assertEqual((codigo.escaneos, codigo.visitas_directas), (1, 1))
+
+    def test_bloquea_destinos_invalidos_y_enlaces_de_seguimiento_de_hope(self):
+        self.client.force_login(self.admin)
+        for destino in (
+            'javascript:alert(1)',
+            'ftp://ejemplo.test/',
             'https://espaciohope.com@ejemplo.test/',
-            'https://espaciohope.com:8080/',
+            'https://ejemplo.test:99999/',
+            'https://ejemplo.test/\\ruta',
             'https://espaciohope.com/qr/prueba/',
         ):
             with self.subTest(destino=destino):
