@@ -1,0 +1,49 @@
+/* Capa estacional: conserva fotografías, contenido y comportamiento de HOPE. */
+:root { --winter-ink: #431477; --winter-lilac: #f4edff; }
+.sidebar { background: #fffaff; border-right-color: #e5d7fa; }
+.nav-item:hover, .nav-item.active { background: #f1e5ff; color: var(--winter-ink); }
+.main-stage > .section { background-color: #faf6ff !important; }
+.main-stage > .section:nth-of-type(odd) { background-color: #f0e7fc !important; }
+.section-title { color: var(--winter-ink); }
+.hero-slider::after { content: ''; position: absolute; z-index: 3; left: 0; right: 0; bottom: -1px; height: 42px; background: url("../img/navidad/nieve.svg") bottom / 100% 100% no-repeat; pointer-events: none; }
+.grid > .card { border-color: #e7d7fa; box-shadow: 0 14px 32px -18px #68409b66; }
+.grid > .card:hover { border-color: #bc8ce8; box-shadow: 0 20px 36px -18px #68409b88; }
+.grid > .card > .card-body { position: relative; padding-top: 55px; background: #fffaff; }
+.grid > .card > .card-body::before { content: ''; position: absolute; top: 8px; right: 18px; width: 74px; height: 42px; background: url("../img/navidad/mono.svg") center / contain no-repeat; pointer-events: none; }
+.grid > .card:nth-child(2) > .card-body::before { filter: hue-rotate(255deg); }
+.grid > .card:nth-child(3) > .card-body::before { filter: hue-rotate(100deg); }
+.footer { background: #431477; color: #fff; border-top: 0; padding-top: 100px; padding-bottom: 135px; }
+.footer::before { content: ''; top: -1px; bottom: auto; left: 0; right: 0; height: 42px; background: url("../img/navidad/nieve.svg") center / 100% 100% no-repeat; transform: rotate(180deg); }
+.footer::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 125px; background: url("../img/navidad/bosque.svg") bottom left / auto 125px repeat-x; pointer-events: none; }
+.footer .footer-brand p, .footer .footer-addr, .footer .footer-addr a,
+.footer .footer-col h4, .footer .footer-col ul li a, .footer .footer-bottom-left,
+.footer .footer-bottom-left strong, .footer .inicio-legal-links { color: #f5ebff; }
+.footer .footer-addr i, .footer .footer-alert i, .footer .footer-alert a { color: #ffe26c; }
+.footer .footer-col ul li a:hover { color: #ffe26c; }
+.footer .footer-alert { color: #fff; background: #ffffff12; border-color: #ba8ce7; }
+.footer .footer-top, .footer .footer-bottom { border-color: #9565bd; }
+.footer .footer-logo { background: #fff; padding: 8px 12px; border-radius: 12px; height: 71px; }
+.footer .social-btn { color: #541f89; background: #fffaff; }
+.footer .footer-col ul li a::before { border-color: #d5b4f0; }
+.winter-snow { position: fixed; inset: 0; z-index: 20; overflow: hidden; pointer-events: none; user-select: none; }
+.winter-snow span { position: absolute; top: -32px; left: var(--x); width: var(--size); height: var(--size); background: url("../img/navidad/copo.svg") center / contain no-repeat; opacity: .65; animation: hope-snowfall var(--duration) linear infinite; animation-delay: var(--delay); }
+@keyframes hope-snowfall { to { transform: translate3d(32px, calc(100vh + 64px), 0) rotate(160deg); } }
+:focus-visible { outline: 3px solid #a044c4; outline-offset: 4px; }
+.footer :focus-visible { outline-color: #ffe26c; }
+@media (max-width: 768px) {
+  .slide-content { min-width: 0; width: 100%; }
+  .slide-content h1 { font-size: clamp(2.2rem, 9vw, 4rem); overflow-wrap: break-word; }
+  .slide-content p { font-size: 1rem; }
+  .hero-buttons { flex-wrap: wrap; }
+  .hero-buttons > .btn-primary, .hero-buttons > .btn-outline { min-width: 0; max-width: 100%; }
+  .mobile-nav { max-width: calc(100% - 24px); gap: 10px; padding-inline: 14px; }
+  .mobile-nav .mobile-logo { width: 76px; flex-shrink: 0; }
+  .mobile-nav .hope-faq-mobile-link { min-width: 0; font-size: .7rem; }
+  .mobile-nav .btn-login-mobile { padding: 10px 14px; font-size: .75rem; flex-shrink: 0; }
+  .winter-snow span:nth-child(n+13) { display: none; }
+  .footer { padding-top: 70px; padding-bottom: 115px; }
+  .footer::after { height: 100px; background-size: auto 100px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-snow { display: none; }
+}
