@@ -166,10 +166,32 @@ class ReservasInactivasFilter(admin.SimpleListFilter):
         return queryset.exclude(inactivas)
 
 
+class CitaDonacionAdminForm(forms.ModelForm):
+    class Meta:
+        model = Cita
+        fields = '__all__'
+
+    def clean(self):
+        datos = super().clean()
+        if self.instance.pk:
+            cargo = MovimientoDonaciones.objects.filter(tipo='cargo', cita_referencia=self.instance.pk).first()
+            if not cargo and datos.get('metodo_pago_presencial') == 'donacion':
+                raise forms.ValidationError('Agenda los apoyos desde recepción para registrar el descuento del fondo.')
+            if cargo:
+                if datos.get('metodo_pago_presencial') != 'donacion':
+                    raise forms.ValidationError('Conserva el método Donación en esta cita apoyada por el fondo.')
+                if hasattr(cargo, 'devolucion') and datos.get('estado') != 'Cancelada':
+                    raise forms.ValidationError('El apoyo ya fue devuelto. Agenda una nueva cita para validar saldo y horario.')
+        elif datos.get('metodo_pago_presencial') == 'donacion':
+            raise forms.ValidationError('Agenda los apoyos desde recepción para registrar el descuento del fondo.')
+        return datos
+
+
 @admin.register(Cita)
 class CitaAdmin(admin.ModelAdmin):
+    form = CitaDonacionAdminForm
     # 1. Mostramos los campos directamente en vez de evaluar el pesado __str__
-    list_display = ('id', 'paciente', 'psicologo', 'fecha', 'hora', 'estado', 'modalidad')
+    list_display = ('id', 'paciente', 'psicologo', 'fecha', 'hora', 'estado', 'modalidad', 'metodo_pago_presencial')
     
     # 2. 🔥 ESTA ES LA MAGIA: Trae todas las relaciones en 1 sola consulta SQL (Adiós N+1)
     list_select_related = ('paciente', 'psicologo', 'psicologo__usuario')

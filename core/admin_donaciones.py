@@ -68,3 +68,27 @@ class DonacionAdmin(admin.ModelAdmin):
                     d.get_confirmacion_display()]
             escritor.writerow([_celda(valor) for valor in fila])
         return respuesta
+
+
+from .models import MovimientoDonaciones
+
+
+@admin.register(MovimientoDonaciones)
+class MovimientoDonacionesAdmin(admin.ModelAdmin):
+    list_display = ('id', 'tipo', 'importe', 'nombre_paciente', 'cita_referencia', 'motivo', 'creada')
+    list_filter = ('tipo', 'tipo_servicio', 'modalidad')
+    search_fields = ('nombre_paciente', 'nombre_terapeuta', 'motivo', 'clave')
+    readonly_fields = tuple(field.name for field in MovimientoDonaciones._meta.fields)
+    actions = None
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_active and request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

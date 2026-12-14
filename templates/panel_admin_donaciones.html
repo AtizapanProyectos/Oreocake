@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% load static hope_assets %}
+{% block title %}Donaciones · Administración HOPE{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% versioned_static 'css/panel_donaciones.css' %}">
+<main class="fd-panel">
+  <header class="fd-header">
+    <div><a href="{% url 'panel_admin' %}" class="fd-back">← Volver a administración</a><h1>Donaciones que se convierten en cuidado</h1><p>Consulta lo recibido, las sesiones apoyadas y cada movimiento del fondo HOPE.</p></div>
+    <img src="{% static 'img/logo_hope_principal.png' %}" alt="HOPE" width="170" height="65">
+  </header>
+  <section class="fd-balance" aria-labelledby="fd-saldo-titulo">
+    <div class="fd-disponible"><h2 id="fd-saldo-titulo">Saldo disponible</h2><strong>${{ resumen.saldo|floatformat:2 }} <span>MXN</span></strong><p>Fondo común · Todas las donaciones completadas en MXN</p></div>
+    <dl class="fd-cuentas">
+      <div><dt>Recibido</dt><dd>${{ resumen.recibido|floatformat:2 }}</dd></div>
+      <div><dt>Aplicado a sesiones</dt><dd>−${{ resumen.utilizado|floatformat:2 }}</dd></div>
+      <div><dt>Devuelto al fondo</dt><dd>+${{ resumen.devuelto|floatformat:2 }}</dd></div>
+      <div><dt>Ajustes históricos</dt><dd>${{ resumen.ajustes|floatformat:2 }}</dd></div>
+    </dl>
+  </section>
+  {% if resumen.saldo <= 0 %}<p class="fd-alerta" role="status">{% if resumen.saldo < 0 %}El fondo tiene un saldo negativo. Se conserva la diferencia contable y no se permiten nuevos apoyos.{% else %}Lo sentimos, se ha agotado el saldo de donaciones.{% endif %}</p>{% endif %}
+  <p class="fd-aclaracion">El saldo es global y no cambia con los filtros. El ajuste histórico de $300 corresponde a sesiones sin registro individual; no representa citas ni pacientes nuevos.</p>
+  <nav class="fd-tabs" aria-label="Registros del fondo">
+    <a href="?vista=donaciones" {% if vista == 'donaciones' %}aria-current="page"{% endif %}>Donaciones recibidas</a>
+    <a href="?vista=sesiones" {% if vista == 'sesiones' %}aria-current="page"{% endif %}>Sesiones apoyadas</a>
+    <a href="?vista=movimientos" {% if vista == 'movimientos' %}aria-current="page"{% endif %}>Movimientos del fondo</a>
+  </nav>
+  <section class="fd-registros" aria-labelledby="fd-registros-titulo">
+    <div class="fd-section-head"><div><h2 id="fd-registros-titulo">{% if vista == 'donaciones' %}Quiénes han donado{% elif vista == 'sesiones' %}El apoyo, sesión por sesión{% else %}La historia de cada peso{% endif %}</h2><p>{{ pagina.paginator.count }} registro{{ pagina.paginator.count|pluralize:"s" }} · Consulta de solo lectura</p></div><a href="{{ exportar_url }}" class="fd-btn">Exportar CSV</a></div>
+    <form method="get" class="fd-filtros">
+      <input type="hidden" name="vista" value="{{ vista }}">
+      <label class="fd-search">Buscar<input name="q" value="{{ filtros.q }}" placeholder="{% if vista == 'donaciones' %}Donante, correo o folio{% else %}Paciente, terapeuta o motivo{% endif %}" maxlength="200"></label>
+      <label>Desde<input type="date" name="desde" value="{{ filtros.desde }}"></label>
+      <label>Hasta<input type="date" name="hasta" value="{{ filtros.hasta }}"></label>
+      {% if vista == 'donaciones' %}
+      <label>Estado<select name="estado"><option value="">Todos</option>{% for valor, etiqueta in estados %}<option value="{{ valor }}" {% if filtros.estado == valor %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
+      <label>Origen<select name="origen"><option value="">Todos</option>{% for valor, etiqueta in origenes %}<option value="{{ valor }}" {% if filtros.origen == valor %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
+      {% elif vista == 'movimientos' %}
+      <label>Movimiento<select name="tipo"><option value="">Todos</option>{% for valor, etiqueta in tipos %}<option value="{{ valor }}" {% if filtros.tipo == valor %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
+      {% endif %}
+      <button class="fd-btn" type="submit">Filtrar</button><a class="fd-clear" href="?vista={{ vista }}">Limpiar</a>
+    </form>
+    <p class="fd-mobile-help">Desliza la tabla para consultar todas las columnas.</p>
+    <div class="fd-table-wrap" role="region" aria-label="Tabla de registros, desplazamiento horizontal disponible" tabindex="0">
+      <table><caption class="fd-sr">{% if vista == 'donaciones' %}Donaciones recibidas{% else %}Movimientos del fondo y sesiones apoyadas{% endif %}</caption>
+        {% if vista == 'donaciones' %}
+        <thead><tr><th scope="col">Donante</th><th scope="col">Monto</th><th scope="col">Concepto / origen</th><th scope="col">Estado</th><th scope="col">Fecha CDMX</th><th scope="col">Referencia</th></tr></thead>
+        <tbody>{% for fila in pagina %}<tr><td><strong>{{ fila.donante }}</strong><small>{{ fila.correo_paypal|default:'Sin correo registrado' }}</small></td><td class="fd-money">${{ fila.monto|floatformat:2 }} {{ fila.moneda }}</td><td>{{ fila.concepto }}<small>{{ fila.get_origen_display }}</small></td><td><span class="fd-status" data-estado="{{ fila.estado }}">{{ fila.estado }}</span></td><td>{{ fila.creada|date:'d/m/Y H:i' }}</td><td><details><summary>Ver referencias</summary><small>Folio: {{ fila.folio }}</small><small>Orden: {{ fila.orden_paypal|default:'Sin referencia' }}</small><small>Captura: {{ fila.captura_paypal|default:'Sin referencia' }}</small><small>{{ fila.get_confirmacion_display }}</small></details></td></tr>{% empty %}<tr><td colspan="6" class="fd-empty">No hay donaciones para estos filtros. Prueba otro periodo o limpia la búsqueda.</td></tr>{% endfor %}</tbody>
+        {% else %}
+        <thead><tr><th scope="col">Movimiento</th><th scope="col">Importe</th><th scope="col">Paciente / sesión</th><th scope="col">Motivo</th><th scope="col">Responsable</th><th scope="col">Fecha CDMX</th></tr></thead>
+        <tbody>{% for fila in pagina %}<tr><td><strong>{{ fila.get_tipo_display }}</strong><small>{{ fila.estado_apoyo }}</small></td><td class="fd-money {% if fila.importe < 0 %}fd-cargo{% else %}fd-abono{% endif %}">{{ fila.importe|floatformat:2 }} MXN</td><td>{% if fila.cita_referencia %}<strong>{{ fila.nombre_paciente }}</strong><small>Cita #{{ fila.cita_referencia }} · {{ fila.tipo_servicio|capfirst }} · {{ fila.modalidad }}</small><small>{{ fila.fecha_cita|date:'d/m/Y' }} {{ fila.hora_cita|time:'H:i' }} · {{ fila.nombre_terapeuta }}</small>{% else %}<strong>Sin asociación clínica</strong><small>Ajuste del fondo general</small>{% endif %}</td><td class="fd-motivo">{{ fila.motivo }}</td><td>{{ fila.registrado_por.get_username|default:'Automático / migración' }}</td><td>{{ fila.creada|date:'d/m/Y H:i' }}</td></tr>{% empty %}<tr><td colspan="6" class="fd-empty">Aún no hay registros para esta consulta. Los apoyos aparecerán al confirmar citas con Donación.</td></tr>{% endfor %}</tbody>
+        {% endif %}
+      </table>
+    </div>
+    <nav class="fd-pagination" aria-label="Páginas de resultados"><span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span><div>{% if pagina.has_previous %}<a class="fd-btn" href="?{{ consulta }}&page={{ pagina.previous_page_number }}">Anterior</a>{% endif %}{% if pagina.has_next %}<a class="fd-btn" href="?{{ consulta }}&page={{ pagina.next_page_number }}">Siguiente</a>{% endif %}</div></nav>
+  </section>
+</main>
+{% endblock %}

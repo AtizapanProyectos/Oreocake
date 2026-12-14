@@ -6,7 +6,7 @@ from . import pacientes_recepcion
 from . import flujo_clinico, centro_operaciones
 from . import codigos_qr
 from . import planes_mensuales
-from . import donaciones
+from . import donaciones, fondo_donaciones
 from .transcripcion_navegador import notas_desde_texto, transcribir_fragmento
 from .transcripcion_audio import transcribir_audio_guardado
 from .reportes import reporte_crecimiento_sesiones_view
@@ -71,6 +71,9 @@ urlpatterns = [
     path('guardar-historial/', views.guardar_historial_ajax, name='guardar_historial'),
     path('paciente/<int:paciente_id>/', views.detalle_paciente, name='detalle_paciente'),
     path('panel-admin/', views.panel_admin, name='panel_admin'),
+    path('panel-admin/donaciones/', fondo_donaciones.panel, name='panel_fondo_donaciones'),
+    path('panel-admin/donaciones/exportar/', fondo_donaciones.exportar, name='exportar_fondo_donaciones'),
+    path('recep-59/donaciones/saldo/', fondo_donaciones.saldo, name='saldo_fondo_donaciones'),
     path('panel-admin/codigos-qr/', codigos_qr.panel, name='panel_codigos_qr'),
     path('panel-admin/codigos-qr/estadisticas/', codigos_qr.estadisticas, name='estadisticas_codigos_qr'),
     path('panel-admin/codigos-qr/<uuid:codigo>/imagen/', codigos_qr.imagen, name='imagen_codigo_qr'),

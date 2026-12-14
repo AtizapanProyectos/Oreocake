@@ -4901,6 +4901,11 @@ def admin_guardar_cita_ajax(request, recepcion=False):
         return _error_animo_recepcion()
 
     pago_presencial = request.POST.get('metodo_pago_presencial')
+    if pago_presencial == 'donacion':
+        if not recepcion:
+            return JsonResponse({'status': 'error', 'message': 'Este apoyo se registra desde recepción.'}, status=403)
+        from .fondo_donaciones import confirmar
+        return confirmar(request)
     if pago_presencial is not None and (
         not recepcion or pago_presencial not in (Cita.MetodoPagoPresencial.EFECTIVO, Cita.MetodoPagoPresencial.CLIP)
         or request.POST.get('modalidad') not in MODALIDADES_CITA_VALIDAS or request.POST.get('es_tectum') != '0'

@@ -322,7 +322,23 @@ class TratamientoPaciente(models.Model):
 # ==========================================
 # 3. CITAS
 # ==========================================
+class CitaQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        if 'estado' in kwargs:
+            from .fondo_donaciones import actualizar_estados
+            return actualizar_estados(self, kwargs, super().update)
+        return super().update(**kwargs)
+
+
 class Cita(models.Model):
+    objects = CitaQuerySet.as_manager()
+
+    def save(self, *args, **kwargs):
+        if self.pk and MovimientoDonaciones.objects.filter(cita_referencia=self.pk, tipo='cargo').exists():
+            from .fondo_donaciones import guardar_cita
+            return guardar_cita(self, super().save, args, kwargs)
+        return super().save(*args, **kwargs)
+
     plan_mensual = models.ForeignKey(
         'PlanMensual', on_delete=models.PROTECT, null=True, blank=True, related_name='citas',
     )
@@ -368,6 +384,7 @@ class Cita(models.Model):
         SITIO_WEB = 'sitio_web', 'Sitio web'
         EFECTIVO = 'efectivo', 'Pago con efectivo'
         CLIP = 'clip_presencial', 'Pago con Clip (presencial)'
+        DONACION = 'donacion', 'Donación'
 
     metodo_pago_presencial = models.CharField(
         max_length=16, choices=MetodoPagoPresencial.choices,
@@ -1932,3 +1949,60 @@ class SolicitudLoteSesion(models.Model):
     cita = models.OneToOneField(Cita, on_delete=models.CASCADE)
     responsable = models.ForeignKey('auth.User', on_delete=models.CASCADE)
     creada = models.DateTimeField(auto_now_add=True)
+
+
+class FondoDonaciones(models.Model):
+    """Fila única de coordinación; el saldo se calcula del libro, no se edita."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+
+    class Meta:
+        verbose_name_plural = 'Fondo de donaciones'
+        constraints = [models.CheckConstraint(condition=models.Q(id=1), name='fondo_donaciones_unico')]
+
+
+class MovimientoDonaciones(models.Model):
+    class Tipo(models.TextChoices):
+        CARGO = 'cargo', 'Sesión apoyada'
+        DEVOLUCION = 'devolucion', 'Devolución'
+        AJUSTE = 'ajuste', 'Ajuste histórico'
+
+    clave = models.CharField(max_length=120, unique=True)
+    tipo = models.CharField(max_length=12, choices=Tipo.choices, db_index=True)
+    importe = models.DecimalField(max_digits=14, decimal_places=2)
+    cita = models.ForeignKey(Cita, null=True, blank=True, on_delete=models.SET_NULL, related_name='movimientos_donaciones')
+    cita_referencia = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
+    cargo_cita_referencia = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
+    paciente = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='apoyos_donaciones')
+    registrado_por = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='movimientos_donaciones_registrados')
+    cargo_original = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT, related_name='devolucion')
+    nombre_paciente = models.CharField(max_length=200, blank=True)
+    nombre_terapeuta = models.CharField(max_length=200, blank=True)
+    fecha_cita = models.DateField(null=True, blank=True)
+    hora_cita = models.TimeField(null=True, blank=True)
+    tipo_servicio = models.CharField(max_length=20, blank=True)
+    modalidad = models.CharField(max_length=50, blank=True)
+    motivo = models.CharField(max_length=500)
+    solicitud = models.JSONField(default=dict, blank=True)
+    sesion_realizada = models.BooleanField(default=False)
+    creada = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-creada', '-pk']
+        verbose_name = 'Movimiento del fondo de donaciones'
+        verbose_name_plural = 'Movimientos del fondo de donaciones'
+        constraints = [
+            models.CheckConstraint(condition=(models.Q(tipo='cargo', importe__lt=0) | models.Q(tipo='devolucion', importe__gt=0) | models.Q(tipo='ajuste')), name='signo_movimiento_donacion'),
+        ]
+
+    @property
+    def estado_apoyo(self):
+        if self.tipo != 'cargo':
+            return self.get_tipo_display()
+        if hasattr(self, 'devolucion'):
+            return 'Devuelto'
+        if self.sesion_realizada:
+            return 'Sesión realizada'
+        return self.cita.estado if self.cita_id else 'Cita eliminada · gasto conservado'
+
+    def __str__(self):
+        return f'{self.get_tipo_display()} · {self.importe} MXN'

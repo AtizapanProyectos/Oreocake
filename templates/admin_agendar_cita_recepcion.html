@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% load static %}
+{% load static hope_assets %}
 
 {% block title %}Agendar cita (Recepción) - HOPE{% endblock %}
 
@@ -248,7 +248,7 @@
     <div class="hpa-wrap">
       <p class="hpa-saludo"><svg class="hpa-ic" aria-hidden="true"><use href="#hpa-i-heart"/></svg>Agendar cita desde recepción</p>
       <h1 id="hpa-frase">Todo lo que sientes importa, tú nos importas</h1>
-      <p class="hpa-sub">Elige la modalidad, busca al paciente, reserva su día y hora y procesa su pago por transferencia o PayPal. El convenio TECTUM In-House no paga.</p>
+      <p class="hpa-sub">Elige la modalidad, busca al paciente, reserva su día y hora y procesa su pago por transferencia, PayPal o saldo de donaciones. El convenio TECTUM In-House no paga.</p>
     </div>
   </section>
 
@@ -396,7 +396,7 @@
             <div class="hpa-ref">
               <div class="hpa-precio-row"><span>Subtotal</span><span id="hpa-precio-subtotal">$0 MXN</span></div>
               <div class="hpa-precio-row"><span>Comisión de plataforma</span><span id="hpa-precio-comision">$0 MXN</span></div>
-              <div class="hpa-precio-row total"><span>Total</span><span id="hpa-precio-total">$0 MXN</span></div>
+              <div class="hpa-precio-row total"><span id="hpa-precio-total-etiqueta">Total</span><span id="hpa-precio-total">$0 MXN</span></div>
               <div class="hpa-nota-admin" id="hpa-nota-cobro">Convenio activo: esta cita no genera cobro.</div>
             </div>
 
@@ -418,6 +418,18 @@
                   <input type="radio" name="hpa-metodo" value="paypal"{% if not paypal_disponible %} disabled aria-describedby="hpa-paypal-no-disponible"{% endif %}>
                   <span>PayPal · tarjeta de crédito o débito</span>
                 </label>
+              </div>
+              <label class="hpa-pago-opcion" style="margin-top:10px;">
+                <input type="radio" name="hpa-metodo" id="hpa-metodo-donacion" value="donacion">
+                <span>Donación · Usar saldo del fondo HOPE</span>
+              </label>
+              <div id="hpa-detalle-donacion" class="hpa-oculto" data-saldo="{% url 'saldo_fondo_donaciones' %}" style="margin-top:14px;">
+                <p class="hpa-pago-aviso">El fondo cubre $100 individual o $200 pareja/familiar, sin comisiones.</p>
+                <dl><dt>Saldo disponible</dt><dd id="hpa-donacion-saldo">Por consultar</dd><dt>Se utilizarán</dt><dd id="hpa-donacion-importe">$100.00 MXN</dd><dt>Saldo después del apoyo</dt><dd id="hpa-donacion-restante">—</dd></dl>
+                <label for="hpa-donacion-motivo">Motivo del apoyo <span>(obligatorio)</span></label>
+                <textarea id="hpa-donacion-motivo" maxlength="500" rows="3" style="display:block;width:100%;margin-top:6px;padding:12px;border:1px solid #bfb0df;border-radius:12px;font:inherit;" placeholder="Explica por qué se cubrirá esta sesión con el fondo."></textarea>
+                <p id="hpa-donacion-aviso" class="hpa-pago-aviso" role="status" aria-live="polite"></p>
+                <button type="button" id="hpa-donacion-reintentar" class="hpa-mini" hidden>Reintentar consulta del saldo</button>
               </div>
               {% if not paypal_disponible %}
                 <p class="hpa-pago-aviso" id="hpa-paypal-no-disponible">PayPal está pendiente de habilitación. Puedes continuar por transferencia. Revisa en Railway <strong>PAYPAL_CLIENT_ID</strong>.</p>
@@ -468,6 +480,7 @@
   </div>
 </div>
 
+<script src="{% versioned_static 'js/recepcion_donaciones.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const csrfToken = document.querySelector('#hpa-form [name=csrfmiddlewaretoken]').value;
@@ -509,6 +522,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // 💳 3/11/2026 — Estado de la forma de pago elegida en recepción.
     // 'paypal' | 'transferencia' (HOPE) · 'tectum' (sin cobro por convenio)
     let metodoPago = 'transferencia';
+    let donaciones = null;
     const pagoBox = document.getElementById('hpa-pago-box');
     const notaCobro = document.getElementById('hpa-nota-cobro');
     const detalleTransferencia = document.getElementById('hpa-detalle-transferencia');
@@ -526,6 +540,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const claveVerificacion = 'hope.recepcion.paypal';
     let animo = '';
     let precioActual = null;
+    let datosPrecio = null;
     let paypalOcupado = false;
     let paypalRenderizado = false;
     let ordenPendiente = null;
@@ -865,10 +880,24 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function actualizarBotonConfirmar() {
         if (esTectumSeleccionado) btnConfirmar.textContent = 'Confirmar cita (sin cobro)';
-        else btnConfirmar.textContent = 'Agendar con comprobante';
+        else btnConfirmar.textContent = metodoPago === 'donacion' ? 'Confirmar cita con donación' : 'Agendar con comprobante';
+    }
+
+    function actualizarPrecioResumen() {
+        const esDonacion = metodoPago === 'donacion' && !esTectumSeleccionado;
+        const base = tipoSesion === 'individual' ? 100 : 200;
+        const datos = esDonacion ? {subtotal: base, comision: 0, total: base} : datosPrecio;
+        if (datos) {
+            document.getElementById('hpa-precio-subtotal').textContent = formatoMoneda(datos.subtotal);
+            document.getElementById('hpa-precio-comision').textContent = formatoMoneda(datos.comision);
+            document.getElementById('hpa-precio-total').textContent = formatoMoneda(datos.total);
+        }
+        document.getElementById('hpa-precio-total-etiqueta').textContent = esDonacion ? 'A cargo del fondo' : 'Total';
+        if (!esTectumSeleccionado) notaCobro.textContent = esDonacion ? 'El paciente no paga. Sin comisiones; se descuenta del fondo al confirmar.' : 'El pago se procesa antes de confirmar.';
     }
 
     function actualizarResumen() {
+        actualizarPrecioResumen();
         document.getElementById('hpa-resumen-fecha').textContent = fechaHumana(fechaSeleccionada);
         const horaEl = document.getElementById('hpa-resumen-hora');
         horaEl.textContent = horaSeleccionada || 'Sin seleccionar';
@@ -882,6 +911,7 @@ document.addEventListener('DOMContentLoaded', function () {
         detalleTransferencia.classList.toggle('hpa-oculto', metodoPago !== 'transferencia');
         detallePayPal.classList.toggle('hpa-oculto', !usaPayPal);
         actualizarBotonConfirmar();
+        if (donaciones && !donaciones.actualizar(metodoPago === 'donacion', tipoSesion, Boolean(pacienteId) && !esTectumSeleccionado && !esTectumPaciente && !esBeneficiosPaciente)) btnConfirmar.disabled = true;
         actualizarPayPal(listo && usaPayPal);
 
         const faltan = [];
@@ -893,7 +923,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } else if (!esTectumSeleccionado) {
             faltanteEl.textContent = metodoPago === 'transferencia'
                 ? 'Todo listo: se agendará al subir el comprobante de transferencia.'
-                : 'Completa el pago para confirmar la cita.';
+                : metodoPago === 'donacion' ? 'Revisa el saldo y escribe el motivo del apoyo antes de confirmar.' : 'Completa el pago para confirmar la cita.';
         } else {
             faltanteEl.textContent = 'Todo listo para confirmar (sin cobro, convenio TECTUM).';
         }
@@ -967,6 +997,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (consulta !== consultaPrecio) return;
                 if (data.status === 'success') {
                     precioActual = Number(data.total);
+                    datosPrecio = data;
                     document.getElementById('hpa-precio-subtotal').textContent = formatoMoneda(data.subtotal);
                     document.getElementById('hpa-precio-comision').textContent = formatoMoneda(data.comision);
                     document.getElementById('hpa-precio-total').textContent = formatoMoneda(data.total);
@@ -1019,8 +1050,26 @@ document.addEventListener('DOMContentLoaded', function () {
         msgBox.classList.remove('activo', 'ok', 'error');
 
         if (esTectumSeleccionado) { agendarSinCobro(); return; }
+        if (metodoPago === 'donacion') { agendarConDonacion(); return; }
         if (metodoPago === 'transferencia') agendarConComprobante();
     });
+
+    async function agendarConDonacion() {
+        if (btnConfirmar.disabled || guardandoCita) return;
+        guardandoCita = true;
+        bloquearDatosPayPal(true);
+        actualizarResumen();
+        try {
+            const resultado = await donaciones.confirmar(armarDatosComunes(new FormData()));
+            if (resultado) mostrarExito('Cita confirmada con Donación. Saldo disponible: $' + resultado.saldo_donaciones + ' MXN.');
+        } catch (error) {
+            mostrarErrorPayPal(error.message);
+        } finally {
+            guardandoCita = false;
+            bloquearDatosPayPal(false);
+            actualizarResumen();
+        }
+    }
 
     function armarDatosComunes(formData) {
         formData.append('paciente_id', pacienteId);
@@ -1057,7 +1106,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function actualizarPagosPresenciales() {
-        const visible = !esTectumSeleccionado;
+        const visible = !esTectumSeleccionado && metodoPago !== 'donacion';
         pagosPresenciales.classList.toggle('hpa-oculto', !visible);
         botonesPresenciales.forEach(boton => {
             boton.disabled = !visible || !citaLista() || guardandoCita || paypalOcupado || Boolean(ordenPendiente);
@@ -1386,6 +1435,7 @@ document.addEventListener('DOMContentLoaded', function () {
         console.warn('No se pudo recuperar la referencia de PayPal.', error);
     }
 
+    donaciones = window.crearPagoDonaciones({actualizar: actualizarResumen, url: URL_GUARDAR, csrf: csrfToken});
     actualizarResumen();
 });
 </script>

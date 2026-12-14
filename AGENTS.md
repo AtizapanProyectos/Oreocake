@@ -1,5 +1,24 @@
 # DOCUMENTACIÓN EXHAUSTIVA — ESPACIO HOPE (Django monolítico)
 
+## Fondo de donaciones y recepción (14/12/2026)
+
+- `/panel-admin/donaciones/` consulta ingresos, sesiones apoyadas y movimientos;
+  acceso exclusivo de superusuarios activos, también en exportaciones y saldo.
+- Recepción puede confirmar citas HOPE con método `donacion`: $100 individual
+  y $200 pareja/familiar, sin comisión ni incremento por integrantes. El fondo
+  suma donaciones completadas en MXN de todos los orígenes y movimientos firmados.
+- `FondoDonaciones` serializa los gastos; `MovimientoDonaciones` conserva cargos,
+  devoluciones, motivo, responsable y referencias clínicas históricas. Cita y
+  cargo se guardan atómicamente; reintentos no descuentan de nuevo.
+- Migraciones 0091/0092: esquema y ajuste histórico único de -$300, sin asociar
+  pacientes, terapeutas ni citas. No se alteran los importes de `Donacion`.
+- Cancelar/eliminar una cita sin realizar devuelve una sola vez. Una sesión
+  completada conserva su gasto aunque después se cancele/elimine. Los apoyos
+  devueltos no permiten reactivar la cita; se requiere una nueva reserva.
+- Pruebas: `core.test_fondo_donaciones`, pagos, donaciones, admisión y admin,
+  con `hope_project.settings_flujo_test` (SQLite aislado); navegador con fixtures.
+
+
 ## Fix: métricas emocionales TECTUM con método único (03/12/2026)
 
 - Antecedente: en `/panel-admin/tectum-bienestar/?mes=11&anio=2026&refresh=1`,
