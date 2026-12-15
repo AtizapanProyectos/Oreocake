@@ -491,6 +491,14 @@
     }
 
     /* ── MODAL DONACIÓN ── */
+    .donacion-gracias[hidden] { display: none; }
+    .donacion-gracias-corazon { display: block; margin: 0 auto 24px; }
+    .donacion-gracias h2 { font-family: var(--font-h); font-size: clamp(1.8rem, 5vw, 2.4rem); line-height: 1.15; color: var(--c-purple); margin: 0 0 20px; }
+    .donacion-gracias p { color: var(--text-muted); font-size: 1rem; line-height: 1.7; margin: 0 0 20px; }
+    .donacion-gracias .donacion-gracias-confirmacion { font-size: .85rem; margin-bottom: 28px; }
+    .donacion-gracias .btn-primary { width: 100%; justify-content: center; }
+    .donacion-gracias .btn-primary:focus-visible { outline: 3px solid var(--c-purple); outline-offset: 4px; }
+
     .donation-chips {
       display: flex;
       gap: 10px;
@@ -2371,10 +2379,11 @@
   </div>
 
   <!-- ══ MODAL: DONACIÓN ══ -->
-  <div id="modalDonacion" class="modal-overlay">
+  <div id="modalDonacion" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="donacionTitulo">
     <div class="modal-box">
+      <div id="donacionFormulario">
       <button class="modal-close" onclick="cerrarModal('modalDonacion')"><i class="fas fa-times"></i></button>
-      <h2 style="font-family:var(--font-h);font-size:2.8rem;color:var(--c-dark);margin-bottom:10px">Legado de Esperanza
+      <h2 id="donacionTitulo" style="font-family:var(--font-h);font-size:2.8rem;color:var(--c-dark);margin-bottom:10px">Legado de Esperanza
       </h2>
       <p style="color:var(--text-muted);margin-bottom:25px">Dona una terapia a una persona. Apoya su tratamiento psicológico.</p>
       <div id="donEmoji" class="emoji-reaction">🤍</div>
@@ -2390,6 +2399,16 @@
       <p id="donImpact" style="color:var(--text-muted);font-style:italic;margin-bottom:30px">"Dona un mes de terapia."
       </p>
       <div id="paypal-button-container-donacion" style="margin-bottom:15px;"></div>
+      </div>
+      <section id="donacionGracias" class="donacion-gracias" hidden>
+        <svg class="donacion-gracias-corazon" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path d="M32 53 12 34C-2 20 17 3 32 20 47 3 66 20 52 34Z" fill="#fce7ef" stroke="#F85B8C" stroke-width="2.5" stroke-linejoin="round"/>
+        </svg>
+        <h2 id="donacionGraciasTitulo">Gracias por hacer espacio para alguien más.</h2>
+        <p>Tu donación ayuda a acercar la atención psicológica a quien la necesita. Gracias por ser parte de HOPE.</p>
+        <p class="donacion-gracias-confirmacion">Tu donación quedó registrada.</p>
+        <button type="button" class="btn-primary" id="donacionGraciasCerrar" onclick="cerrarModal('modalDonacion')">Cerrar</button>
+      </section>
     </div>
   </div>
 
@@ -3468,8 +3487,10 @@
         origen: 'inicio', contenedor: container,
         monto: () => document.getElementById('donAmount').value || '400',
         alCompletar: () => {
-          container.innerHTML = '<div style="background:#10B981;color:white;padding:15px;border-radius:100px;text-align:center;">Gracias por tu apoyo.</div>';
-          setTimeout(() => { cerrarModal('modalDonacion'); location.reload(); }, 2000);
+          document.getElementById('donacionFormulario').hidden = true;
+          document.getElementById('donacionGracias').hidden = false;
+          document.getElementById('modalDonacion').setAttribute('aria-labelledby', 'donacionGraciasTitulo');
+          document.getElementById('donacionGraciasCerrar').focus();
         }
       })).render('#paypal-button-container-donacion');
     }
