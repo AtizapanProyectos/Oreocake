@@ -1520,9 +1520,8 @@ def panel_generico(request):
             'min_integrantes_familiar': MIN_INTEGRANTES_FAMILIAR,
         }),
     })
-    if plantilla_panel == 'panel_generico.html':
-        # PayPal necesita mantener la comunicación con su ventana de checkout.
-        respuesta['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    # Los tres paneles incluyen la invitación para donar después de agendar.
+    respuesta['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
     return respuesta
 
 
@@ -5194,7 +5193,9 @@ def donaciones_view(request):
     context = {
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
     }
-    return render(request, 'donaciones.html', context)
+    response = render(request, 'donaciones.html', context)
+    response['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    return response
 
 
 # =========================================================================
@@ -5204,7 +5205,9 @@ def donaciones_venezuela(request):
     context = {
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
     }
-    return render(request, 'donaciones_venezuela.html', context)
+    response = render(request, 'donaciones_venezuela.html', context)
+    response['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    return response
 
 
 
@@ -5220,7 +5223,9 @@ def landing_colombia(request):
     context = {
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
     }
-    return render(request, 'landing_colombia.html', context)
+    response = render(request, 'landing_colombia.html', context)
+    response['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    return response
 
 
 # =========================================================================
