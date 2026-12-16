@@ -881,7 +881,10 @@ def inicio(request):
     }
     
     # ¡AQUÍ ESTÁ LA MAGIA! Pasamos el 'context' a la plantilla
-    return render(request, 'inicio.html', context)
+    response = render(request, 'inicio.html', context)
+    # PayPal necesita conservar window.opener para no dejar un popup vacio.
+    response['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    return response
 
 def inicio_tectum(request):
     """
