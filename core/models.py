@@ -940,11 +940,11 @@ class ArticuloPrensa(models.Model):
     contenido = models.TextField()
     imagen = models.ImageField(upload_to='prensa/', blank=True, null=True)
     imagen_url_externa = models.URLField(blank=True, null=True)
-    fecha_publicacion = models.DateField(auto_now_add=True, db_index=True)
+    fecha_publicacion = models.DateField(default=timezone.localdate, db_index=True)
     publicado = models.BooleanField(default=True, db_index=True)
 
     class Meta: 
-        ordering = ['-fecha_publicacion']
+        ordering = ['-fecha_publicacion', '-pk']
         indexes = [
             models.Index(fields=['publicado', 'fecha_publicacion']),
         ]

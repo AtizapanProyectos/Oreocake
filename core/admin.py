@@ -213,7 +213,12 @@ admin.site.register(MetricaDiaria)
 admin.site.register(EventoAuditoria)
 admin.site.register(PreferenciasUsuario)
 admin.site.register(MensajeChat)
-admin.site.register(ArticuloPrensa)
+@admin.register(ArticuloPrensa)
+class ArticuloPrensaAdmin(admin.ModelAdmin):
+    list_display = ('titulo', 'fecha_publicacion', 'publicado')
+    list_filter = ('fecha_publicacion', 'publicado')
+
+
 admin.site.register(RegistroTallerPublico)
 
 
