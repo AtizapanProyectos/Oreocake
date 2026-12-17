@@ -1,5 +1,5 @@
 from .meet_sesiones import iniciar_meet
-from django.urls import path
+from django.urls import include, path
 from . import views
 from . import agenda_recepcion
 from . import pacientes_recepcion
@@ -18,6 +18,7 @@ from .panel_bienestar_tectum import (
 
 
 urlpatterns = [
+    path('api/mobile/v1/', include('core.mobile_api.urls')),
     path('sesiones/<int:cita_id>/iniciar-meet/', iniciar_meet, name='iniciar_meet_sesion'),
     path('recep-59/pacientes/', pacientes_recepcion.panel, name='recepcion_pacientes'),
     path('recep-59/pacientes/datos/', pacientes_recepcion.listado, name='recepcion_pacientes_datos'),

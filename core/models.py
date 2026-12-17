@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from .cifrado_transcripcion import TranscriptTextField
 from .almacen_grabaciones import almacen_adjuntos_clinicos, almacen_grabaciones, almacen_transcripciones
 from .almacen_reportes import almacen_reportes
 
@@ -1798,7 +1799,7 @@ class GrabacionSesion(models.Model):
 
     estado = models.CharField(max_length=16, choices=Estado.choices, default=Estado.ARCHIVADA, db_index=True)
     intento_iniciado = models.DateTimeField(null=True, blank=True)
-    transcripcion = models.TextField(blank=True)
+    transcripcion = TranscriptTextField(blank=True)
     transcripcion_audio = models.CharField(max_length=100, blank=True, default='')
     transcripcion_fecha = models.DateTimeField(null=True, blank=True)
     notas_generadas = models.JSONField(default=dict, blank=True)
