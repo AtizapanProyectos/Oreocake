@@ -35,9 +35,17 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
-def clinical_recording_enabled():
-    if os.environ.get('HOPE_MOBILE_RECORDING_ENABLED') != '1':
+def transcript_upload_enabled():
+    if os.environ.get('HOPE_MOBILE_UPLOAD_ENABLED') != '1':
         return False
+    return has_transcript_key()
+
+
+def clinical_recording_enabled():
+    return os.environ.get('HOPE_MOBILE_RECORDING_ENABLED') == '1' and has_transcript_key()
+
+
+def has_transcript_key():
     try:
         return transcript_keyring() is not None
     except ValueError:
@@ -87,7 +95,8 @@ def body(request):
 def session(request):
     therapist = profile(request)
     data = {'csrf_token': get_token(request), 'authenticated': therapist is not None,
-            'api_version': 1, 'retention_hours': 72, 'clinical_recording': clinical_recording_enabled()}
+            'api_version': 1, 'retention_hours': 72, 'clinical_recording': clinical_recording_enabled(),
+            'transcript_upload': transcript_upload_enabled()}
     if therapist:
         data['user'] = user_data(request.user, therapist)
     return JsonResponse(data)
@@ -164,7 +173,8 @@ def agenda(request):
     except (ValueError, TypeError):
         return error('Rango de fechas inválido; máximo 93 días.')
     appointments = authorized_appointments(request).filter(fecha__range=(start, end)).select_related('paciente', 'grabacion_sesion').order_by('fecha', 'hora')
-    return JsonResponse({'clinical_recording': clinical_recording_enabled(), 'appointments': [
+    return JsonResponse({'clinical_recording': clinical_recording_enabled(),
+                         'transcript_upload': transcript_upload_enabled(), 'appointments': [
         {'id': item.pk, 'name': item.paciente.get_full_name() or item.paciente.get_username(),
          'date': item.fecha.isoformat(), 'time': item.hora.strftime('%H:%M'), 'service': item.tipo_sesion,
          'state': item.estado, **revision_data(recording_for(item))}
@@ -173,6 +183,8 @@ def agenda(request):
 
 
 def validate_snapshot(data):
+    if set(data) != {'recording_id','revision','audio_version','reviewed','sample_rate','total_samples','transcript','chunks'}:
+        raise ValueError('La API acepta solo la transcripción revisada y sus metadatos de cobertura.')
     rid = str(UUID(data['recording_id']))
     total, rate, chunks, text = data['total_samples'], data['sample_rate'], data['chunks'], data['transcript']
     if type(total) is not int or not 0 < total <= 16000 * 60 * 60 * 12 or type(rate) is not int or rate != 16000:
@@ -217,8 +229,8 @@ def transcript(request, appointment_id):
             return error('Cita no disponible para este acceso.', 404)
         recording = recording_for(appointment)
         return JsonResponse({'transcript': recording.transcripcion if recording else '', **revision_data(recording)})
-    if not clinical_recording_enabled():
-        return error('La grabación clínica y la subida todavía no están habilitadas en HOPE Web.', 503)
+    if not transcript_upload_enabled():
+        return error('La subida de texto todavía no está habilitada en HOPE Web. El texto permanece en tu dispositivo.', 503)
     try:
         data = body(request)
         recording_id, payload_hash, coverage_hash = validate_snapshot(data)
