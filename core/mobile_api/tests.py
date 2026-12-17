@@ -19,7 +19,7 @@ from .views import digest
 class MobileAdapterTests(TestCase):
     def setUp(self):
         self.storage_key = Fernet.generate_key()
-        self.enterContext(patch.dict(os.environ, HOPE_MOBILE_RECORDING_ENABLED='1', HOPE_TRANSCRIPT_KEYS=self.storage_key.decode('ascii')))
+        self.enterContext(patch.dict(os.environ, HOPE_MOBILE_RECORDING_ENABLED='1', HOPE_MOBILE_UPLOAD_ENABLED='1', HOPE_TRANSCRIPT_KEYS=self.storage_key.decode('ascii')))
         cache.clear()
         self.user = User.objects.create_user('presencial', email='presencial@example.test', password='clave-de-prueba')
         self.therapist = PerfilPsicologo.objects.create(usuario=self.user, cedula_profesional='mobile-1', modalidad_atencion='Presencial', esta_activo=False)
@@ -101,13 +101,24 @@ class MobileAdapterTests(TestCase):
         self.assertFalse(GrabacionSesion.objects.filter(cita=self.appointment).exists())
 
     def test_beta_agenda_works_with_clinical_recording_disabled(self):
-        with patch.dict(os.environ, HOPE_MOBILE_RECORDING_ENABLED='0'):
+        with patch.dict(os.environ, HOPE_MOBILE_RECORDING_ENABLED='0', HOPE_MOBILE_UPLOAD_ENABLED='0'):
             self.assertFalse(self.client.get('/session/').json()['clinical_recording'])
             agenda = self.client.get('/agenda/').json()
             self.assertFalse(agenda['clinical_recording'])
             self.assertEqual([item['id'] for item in agenda['appointments']], [self.appointment.pk])
             self.assertEqual(self.post(self.payload()).status_code, 503)
         self.assertFalse(GrabacionSesion.objects.filter(cita=self.appointment).exists())
+
+    def test_upload_switch_is_independent_of_recording_and_rejects_audio_payload(self):
+        with patch.dict(os.environ, HOPE_MOBILE_RECORDING_ENABLED='0', HOPE_MOBILE_UPLOAD_ENABLED='1'):
+            state = self.client.get('/session/').json()
+            self.assertFalse(state['clinical_recording'])
+            self.assertTrue(state['transcript_upload'])
+            payload = self.payload()
+            self.assertEqual(self.post(dict(payload, audio='fake-audio')).status_code, 400)
+            self.assertFalse(GrabacionSesion.objects.filter(cita=self.appointment).exists())
+            self.assertEqual(self.post(payload).status_code, 200)
+            self.assertFalse(GrabacionSesion.objects.get(cita=self.appointment).audio)
 
     def test_lost_reply_retry_idempotent_and_conflicting_update_rejected(self):
         payload = self.payload()
