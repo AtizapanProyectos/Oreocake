@@ -120,6 +120,18 @@ class MobileAdapterTests(TestCase):
             self.assertEqual(self.post(payload).status_code, 200)
             self.assertFalse(GrabacionSesion.objects.get(cita=self.appointment).audio)
 
+    def test_clinical_gemini_requires_approved_key_appointment_and_recording_permission(self):
+        target = f'/appointments/{self.appointment.pk}/gemini-authorization/'
+        approved = digest('approved-test-key')
+        data = {'key_fingerprint': approved}
+        with patch.dict(os.environ, HOPE_CLINICAL_GEMINI_KEY_SHA256=''):
+            self.assertEqual(self.client.post(target, data, content_type='application/json').status_code, 503)
+        with patch.dict(os.environ, HOPE_CLINICAL_GEMINI_KEY_SHA256=approved):
+            self.assertTrue(self.client.post(target, data, content_type='application/json').json()['authorized'])
+            self.assertEqual(self.client.post(target, {'key_fingerprint': digest('other')}, content_type='application/json').status_code, 403)
+            self.client.force_login(self.other)
+            self.assertEqual(self.client.post(target, data, content_type='application/json').status_code, 404)
+
     def test_lost_reply_retry_idempotent_and_conflicting_update_rejected(self):
         payload = self.payload()
         first = self.post(payload)

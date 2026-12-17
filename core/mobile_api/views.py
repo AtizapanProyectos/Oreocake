@@ -1,5 +1,7 @@
 """Sesiones Django y transcripciones de texto para el cliente móvil nativo."""
 import hashlib
+import hmac
+import re
 import json
 import os
 from datetime import date, timedelta
@@ -39,6 +41,15 @@ def transcript_upload_enabled():
     if os.environ.get('HOPE_MOBILE_UPLOAD_ENABLED') != '1':
         return False
     return has_transcript_key()
+
+
+def approved_gemini_fingerprints():
+    return tuple(item.strip().lower() for item in os.environ.get('HOPE_CLINICAL_GEMINI_KEY_SHA256', '').split(',')
+                 if re.fullmatch(r'[a-fA-F0-9]{64}', item.strip()))
+
+
+def clinical_gemini_enabled():
+    return clinical_recording_enabled() and bool(approved_gemini_fingerprints())
 
 
 def clinical_recording_enabled():
@@ -96,7 +107,8 @@ def session(request):
     therapist = profile(request)
     data = {'csrf_token': get_token(request), 'authenticated': therapist is not None,
             'api_version': 1, 'retention_hours': 72, 'clinical_recording': clinical_recording_enabled(),
-            'transcript_upload': transcript_upload_enabled()}
+            'transcript_upload': transcript_upload_enabled(),
+            'clinical_gemini': clinical_gemini_enabled()}
     if therapist:
         data['user'] = user_data(request.user, therapist)
     return JsonResponse(data)
@@ -174,12 +186,34 @@ def agenda(request):
         return error('Rango de fechas inválido; máximo 93 días.')
     appointments = authorized_appointments(request).filter(fecha__range=(start, end)).select_related('paciente', 'grabacion_sesion').order_by('fecha', 'hora')
     return JsonResponse({'clinical_recording': clinical_recording_enabled(),
-                         'transcript_upload': transcript_upload_enabled(), 'appointments': [
+                         'transcript_upload': transcript_upload_enabled(),
+                         'clinical_gemini': clinical_gemini_enabled(), 'appointments': [
         {'id': item.pk, 'name': item.paciente.get_full_name() or item.paciente.get_username(),
          'date': item.fecha.isoformat(), 'time': item.hora.strftime('%H:%M'), 'service': item.tipo_sesion,
          'state': item.estado, **revision_data(recording_for(item))}
         for item in appointments
     ]})
+
+
+@require_POST
+@csrf_protect
+@restricted
+@sensitive_variables('data', 'candidate')
+def authorize_clinical_gemini(request, appointment_id):
+    if not authorized_appointments(request).filter(pk=appointment_id).exists():
+        return error('Cita no disponible para este acceso.', 404)
+    if not clinical_gemini_enabled():
+        return error('Gemini clínico todavía no está habilitado en HOPE.', 503)
+    try:
+        data = body(request)
+        candidate = data.get('key_fingerprint')
+        if set(data) != {'key_fingerprint'} or not isinstance(candidate, str) or not re.fullmatch(r'[a-f0-9]{64}', candidate):
+            return error('Identificador de clave inválido.')
+    except (ValueError, UnicodeDecodeError):
+        return error('Identificador de clave inválido.')
+    if not any(hmac.compare_digest(candidate, allowed) for allowed in approved_gemini_fingerprints()):
+        return error('Esta clave no pertenece a los proyectos de Gemini aprobados por HOPE.', 403)
+    return JsonResponse({'authorized': True})
 
 
 def validate_snapshot(data):
