@@ -507,16 +507,25 @@ class ComprobanteTransferenciaAdmin(admin.ModelAdmin):
 # ==========================================
 @admin.register(GrabacionSesion)
 class GrabacionSesionAdmin(admin.ModelAdmin):
-    """Registro de SOLO LECTURA de las grabaciones de sesiones presenciales.
-    Las filas nacen (y se reemplazan) únicamente desde los botones de
-    grabación del panel del psicólogo / página grabacion-sesion."""
+    """Grabaciones presenciales con corrección de texto para superusuarios."""
     list_display = ('id', 'cita', 'fecha_subida', 'duracion_legible', 'formato', 'tamanio_mb', 'psicologo')
     list_filter = ('formato', 'fecha_subida')
     search_fields = ('cita__id', 'cita__paciente__email', 'cita__paciente__first_name')
     list_select_related = ('cita', 'psicologo__usuario')
     readonly_fields = ('cita', 'psicologo', 'descarga_audio', 'formato', 'duracion_segundos',
                        'tamanio_bytes', 'fecha_subida', 'estado', 'intento_iniciado', 'texto_transcripcion')
-    fields = readonly_fields
+    def get_fields(self, request, obj=None):
+        if not self.has_change_permission(request, obj):
+            return self.readonly_fields
+        return tuple('transcripcion' if field == 'texto_transcripcion' else field
+                     for field in self.readonly_fields)
+
+    def save_model(self, request, obj, form, change):
+        if change and 'transcripcion' in form.changed_data:
+            obj.asociar_transcripcion(obj.transcripcion)
+            obj.save(update_fields=['transcripcion', 'transcripcion_audio', 'transcripcion_fecha'])
+        else:
+            super().save_model(request, obj, form, change)
 
     @admin.display(description='Audio')
     def descarga_audio(self, obj):
@@ -551,11 +560,11 @@ class GrabacionSesionAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        return False
+        return request.user.is_active and request.user.is_superuser
 
     def has_delete_permission(self, request, obj=None):
         # Borrado permitido SOLO para superusuarios
-        return request.user.is_superuser
+        return request.user.is_active and request.user.is_superuser
 
 @admin.register(PagoCitaPayPal)
 class PagoCitaPayPalAdmin(admin.ModelAdmin):
