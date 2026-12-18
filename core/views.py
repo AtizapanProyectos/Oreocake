@@ -2764,6 +2764,20 @@ def reagendar_cita_ajax(request):
 
     
 
+def _agenda_temporal(psicologo, hoy):
+    # Solo lectura en panel_doctor. HOPE_PUENTE_AGENDA=0 desactiva antes del vencimiento.
+    cuentas = {30: 'psi.yrivera@espaciohope.com', 20: 'psi.msanchez@espaciohope.com'}
+    if (psicologo.pk not in cuentas or hoy > date(2026, 12, 31)
+            or os.getenv('HOPE_PUENTE_AGENDA', '1') != '1'):
+        return [psicologo.pk]
+    perfiles = PerfilPsicologo.objects.filter(
+        pk__in=cuentas, usuario__is_active=True
+    ).select_related('usuario')
+    validos = [p.pk for p in perfiles
+               if (p.usuario.email or p.usuario.username).strip().lower() == cuentas[p.pk]]
+    return validos if len(validos) == 2 else [psicologo.pk]
+
+
 def panel_doctor(request):
     if not request.user.is_authenticated or not hasattr(request.user, 'perfil_psicologo'):
         return redirect('modulo_informativo')
@@ -2773,6 +2787,7 @@ def panel_doctor(request):
     # ✅ FIX 1: Hora local México, no UTC
     now_local = timezone.localtime(timezone.now())
     hoy = now_local.date()
+    agenda = _agenda_temporal(psicologo, hoy)
     hora_actual = now_local.time().replace(second=0, microsecond=0)
 
     # La agenda conserva las citas del día; la ventana de una hora solo
@@ -2780,17 +2795,18 @@ def panel_doctor(request):
     limite_activo = now_local.replace(second=0, microsecond=0) - timedelta(hours=1)
     hora_limite = limite_activo.time() if limite_activo.date() == hoy else time.min
     citas_hoy = Cita.objects.filter(
-        psicologo=psicologo,
+        psicologo_id__in=agenda,
         fecha=hoy,
     ).exclude(estado='Cancelada').select_related(
-        'paciente', 'paciente__perfil',
+        'paciente', 'paciente__perfil', 'psicologo__usuario',
     ).prefetch_related(
         'evaluacion_servicio',
         Prefetch('grabacion_sesion', queryset=GrabacionSesion.objects.defer('transcripcion', 'notas_generadas')),
     ).order_by('hora')
 
     for cita in citas_hoy:
-        cita.agenda_activa = cita.estado == 'Confirmada' and cita.hora >= hora_limite
+        cita.compartida = cita.psicologo_id != psicologo.pk
+        cita.agenda_activa = not cita.compartida and cita.estado == 'Confirmada' and cita.hora >= hora_limite
 
     # 🔥 NUEVO: Talleres/Grupos de hoy que NO han expirado
     talleres_hoy = Taller.objects.filter(
@@ -2802,49 +2818,58 @@ def panel_doctor(request):
 
     # ✅ FIX 4: Calendario también con hora local
     # Agregamos select_related para traer los datos del paciente y su perfil más rápido
-    citas_todas = Cita.objects.filter(psicologo=psicologo).select_related('paciente', 'paciente__perfil')
+    citas_todas = Cita.objects.filter(psicologo_id__in=agenda).select_related('paciente', 'paciente__perfil', 'psicologo__usuario')
     
     eventos_calendario = []
     for c in citas_todas:
         # Extraemos el teléfono validando que el perfil exista
         telefono_pac = c.paciente.perfil.telefono if hasattr(c.paciente, 'perfil') and c.paciente.perfil.telefono else 'Sin registrar'
         
+        propia = c.psicologo_id == psicologo.pk
+        etiqueta = "" if propia else f"Compartida · {c.psicologo.usuario.first_name or c.psicologo.usuario.username} · "
         eventos_calendario.append({
-            'title': f"{c.paciente.first_name} ({c.hora.strftime('%H:%M')})",
+            'title': f"{etiqueta}{c.paciente.first_name} ({c.hora.strftime('%H:%M')})",
             'start': f"{c.fecha.isoformat()}T{c.hora.strftime('%H:%M:%S')}",
             'backgroundColor': '#297E7E' if c.fecha >= hoy else '#D1D5DB',
             'borderColor': '#297E7E' if c.fecha >= hoy else '#D1D5DB',
             'extendedProps': {
                 'estado': c.estado,
-                'psicologo': psicologo.usuario.first_name,
+                'psicologo': c.psicologo.usuario.first_name,
                 'modalidad': c.modalidad,
-                'enlace_meet': c.enlace_meet or '',
-                'email': c.paciente.email or 'Sin registrar',
-                'telefono': telefono_pac
+                'enlace_meet': (c.enlace_meet or '') if propia else '',
+                'email': (c.paciente.email or 'Sin registrar') if propia else '',
+                'telefono': telefono_pac if propia else ''
             }
         })
 
 
 
     # 🔥 MULTISERVICIO: Incluye pacientes con tratamientos activos, citas o perfil asignado a este psicólogo
+    propios = None
+    if len(agenda) > 1:
+        propios = set(User.objects.filter(
+            Q(tratamientos__psicologo_asignado=psicologo) |
+            Q(citas_como_paciente__psicologo=psicologo) |
+            Q(perfil__psicologo_asignado=psicologo)
+        ).values_list('pk', flat=True))
     mis_pacientes_db = User.objects.filter(
-        Q(tratamientos__psicologo_asignado=psicologo) |
-        Q(citas_como_paciente__psicologo=psicologo) |
-        Q(perfil__psicologo_asignado=psicologo)
+        Q(tratamientos__psicologo_asignado_id__in=agenda) |
+        Q(citas_como_paciente__psicologo_id__in=agenda) |
+        Q(perfil__psicologo_asignado_id__in=agenda)
     ).distinct().annotate(
-        total_citas_paciente=Count('citas_como_paciente', filter=Q(citas_como_paciente__psicologo=psicologo))
+        total_citas_paciente=Count('citas_como_paciente', distinct=True, filter=Q(citas_como_paciente__psicologo_id__in=agenda))
     )
 
     pacientes_data = []
     for p in mis_pacientes_db:
         # Extraemos las modalidades de este paciente con este psicólogo
         mods = list(
-            TratamientoPaciente.objects.filter(paciente=p, psicologo_asignado=psicologo, activo=True)
+            TratamientoPaciente.objects.filter(paciente=p, psicologo_asignado_id__in=agenda, activo=True)
             .values_list('tipo_servicio', flat=True)
         )
         if not mods:
             mods = list(
-                Cita.objects.filter(paciente=p, psicologo=psicologo)
+                Cita.objects.filter(paciente=p, psicologo_id__in=agenda)
                 .values_list('tipo_sesion', flat=True).distinct()
             )
         tipo_dict = dict(TratamientoPaciente.TIPO_CHOICES)
@@ -2852,6 +2877,7 @@ def panel_doctor(request):
 
         pacientes_data.append({
             'usuario': p,
+            'compartido': propios is not None and p.pk not in propios,
             'total_citas': p.total_citas_paciente,
             'modalidades': modalidades_str,
             'es_tectum': hasattr(p, 'perfil') and p.perfil.es_tectum,

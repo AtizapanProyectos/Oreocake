@@ -1211,6 +1211,9 @@ body {
                 {% endif %}
               </div>
               <div class="cita-name">{{ cita.paciente.first_name|title }} {{ cita.paciente.last_name|title }}</div>
+              {% if cita.compartida %}
+              <span class="ctag ctag-teal">Compartida · {{ cita.psicologo.usuario.first_name|default:cita.psicologo.usuario.username }} · Solo lectura</span>
+              {% else %}
               <div class="cita-motivo"><i class="fas fa-stethoscope"></i> {{ cita.motivo }}</div>
 
               {% if cita.estado == 'Pendiente' %}
@@ -1230,8 +1233,9 @@ body {
                   </a>
                 </div>
               </div>
-              {% endif %} </div>
+              {% endif %}{% endif %} </div>
 
+            {% if not cita.compartida %}
             <div class="cita-actions">
               {% if cita.agenda_activa and cita.modalidad == 'Presencial' %}
                 <!-- 5/11/2026: botones INDEPENDIENTES. La grabación ya NO
@@ -1257,6 +1261,7 @@ body {
                 <i class="fas fa-folder-open"></i> Expediente
               </a>
             </div>
+            {% endif %}
 
             {% if cita.agenda_activa and cita.modalidad == 'Presencial' %}
             <!-- 5/11/2026: la grabadora vive en una fila COMPLETA de la grid
@@ -1333,6 +1338,7 @@ body {
           <div class="pac-avatar">{{ data.usuario.first_name|first|upper }}</div>
           <div class="pac-name">{{ data.usuario.first_name|title }} {{ data.usuario.last_name|title }}</div>
           
+          {% if not data.compartido %}
           <!-- INICIO NUEVO BLOQUE DE CONTACTO -->
           <div style="display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px;">
             <div class="pac-email" style="margin-bottom: 0;">
@@ -1344,7 +1350,7 @@ body {
               {{ data.usuario.perfil.telefono|default:"Sin teléfono" }}
             </div>
           </div>
-          <!-- FIN NUEVO BLOQUE DE CONTACTO -->
+          {% endif %}
 
           <div class="pac-stats" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;">
             <span class="ctag ctag-purple"><i class="fas fa-leaf"></i> {{ data.total_citas }} sesiones</span>
@@ -1354,9 +1360,10 @@ body {
             {% endif %}
           </div>
           <div class="pac-divider">
+            {% if data.compartido %}Agenda compartida · Solo lectura{% else %}
             <a href="{% url 'detalle_paciente' data.usuario.id %}" class="hbtn hbtn-ghost hbtn-full">
               <i class="fas fa-folder-open"></i> Abrir Expediente
-            </a>
+            </a>{% endif %}
           </div>
         </div>
         {% endfor %}
