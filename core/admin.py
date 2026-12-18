@@ -515,14 +515,29 @@ class GrabacionSesionAdmin(admin.ModelAdmin):
     search_fields = ('cita__id', 'cita__paciente__email', 'cita__paciente__first_name')
     list_select_related = ('cita', 'psicologo__usuario')
     readonly_fields = ('cita', 'psicologo', 'descarga_audio', 'formato', 'duracion_segundos',
-                       'tamanio_bytes', 'fecha_subida', 'estado', 'intento_iniciado')
+                       'tamanio_bytes', 'fecha_subida', 'estado', 'intento_iniciado', 'texto_transcripcion')
     fields = readonly_fields
 
     @admin.display(description='Audio')
     def descarga_audio(self, obj):
         from django.urls import reverse
         from django.utils.html import format_html
+        if not obj.audio:
+            return 'Sin archivo de audio en HOPE Web.'
         return format_html('<a href="{}">Descargar audio</a>', reverse('audio_grabacion_sesion', args=[obj.cita_id]))
+
+    @admin.display(description='Transcripción')
+    def texto_transcripcion(self, obj):
+        from django.utils.html import format_html
+
+        texto = obj.transcripcion or ''
+        if not texto.strip():
+            return 'Todavía no hay una transcripción guardada para esta cita.'
+        return format_html(
+            '<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch">{}</div>',
+            texto,
+        )
+
     list_per_page = 50
 
     def tamanio_mb(self, obj):
