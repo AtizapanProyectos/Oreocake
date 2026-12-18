@@ -51,7 +51,10 @@ class PagosRecepcionTests(TestCase):
                         ruta = 'recepcion_confirmar_cita' if metodo else 'recepcion_reservar_paypal_manual'
                         respuesta = self.client.post(reverse(ruta), datos)
                     self.assertEqual(respuesta.json()['status'], 'success', respuesta.content)
-                    self.assertTrue(Cita.objects.filter(fecha=self.datos['fecha'], hora=hora).exists())
+                    cita = Cita.objects.get(fecha=self.datos['fecha'], hora=hora)
+                    evento = EventoAuditoria.objects.get(accion='agenda.crear', detalles__cita_id=cita.pk)
+                    self.assertIsNone(evento.detalles['antes'])
+                    self.assertEqual(evento.detalles['despues']['estado'], cita.estado)
 
     @patch('core.views._notificar_cita_paciente')
     def test_recepcion_agenda_mas_alla_de_90_dias(self, notificar):

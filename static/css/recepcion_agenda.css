@@ -15,3 +15,15 @@ label{display:flex;flex-direction:column;gap:7px;color:var(--deep);font-size:13p
 .agenda-block-actions{display:flex;flex-direction:column;gap:8px;min-width:0}.agenda-block-actions button{width:100%}.vacation-day{display:block;width:100%;margin:12px 0;padding:12px;text-align:left;background:var(--lilac-s);color:var(--deep);font-size:13px;line-height:1.5;white-space:normal}.vacation-day:hover{background:#E5DAFC}.vacation-pending{margin:8px 0;color:#715300;background:var(--yellow-s);padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.5}.vacation-interval{min-width:0;border:0;border-top:1px solid var(--line);padding:16px 0;margin-top:18px}.vacation-interval legend{font:700 15px var(--fh);color:var(--deep);padding:0 8px 0 0}.vacation-interval .fields{margin:0;min-width:0}.vacation-interval .fields>*{min-width:0;flex-basis:180px}.vacation-interval input{min-width:0;max-width:100%}.vacation-interval [hidden]{display:none!important}.vacation-preview{margin-top:20px;padding:16px;background:var(--yellow-s);color:#715300;border-radius:12px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.vacation-preview p+p{margin-top:8px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 @media print{.bar,.toolbar,.doctor-footer,.doctor-tools,.cita-options,.admission-note{display:none}.agenda-hero{padding:20px 0;color:#000;background:white}.agenda-ola{display:none}.agenda-fecha,.agenda-hero p{color:#000}.doctors-grid{display:block}.doctor{margin-bottom:20px;break-inside:avoid}.day-sessions{max-height:none;overflow:visible}}
+
+#mes-recepcion {background:white;border-radius:20px;padding:clamp(14px,2vw,28px);margin-bottom:22px;box-shadow:0 8px 30px #33226b0d}
+#mes-recepcion summary {font-weight:800;color:#46329a;cursor:pointer;font-size:1.15rem}
+#mes-recepcion p {color:#505269;font-size:.9rem;margin:12px 0 18px}
+.mes-scroll {overflow-x:auto}
+#calendario-mes {min-width:720px;--fc-button-bg-color:#46329a;--fc-button-border-color:#46329a;--fc-today-bg-color:#fff8ce;--fc-border-color:#e6e2f1}
+#calendario-mes .fc-toolbar-title {font-size:1.3rem;text-transform:capitalize}
+#calendario-mes .fc-event {padding:3px 5px;border-radius:5px;cursor:pointer;font-size:.76rem}
+#calendario-mes .fc-daygrid-day {cursor:pointer}
+#calendario-mes .fc-daygrid-day:hover {background:#f5f3ff}
+#error-mes {color:#9d2430}
+#mes-recepcion + .toolbar {margin-top:0}

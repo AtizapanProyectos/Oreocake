@@ -223,7 +223,7 @@ def datos(request):
         for cita in sorted(citas, key=lambda c:(c.fecha,c.hora,c.pk)):
             f = ficha(cita)
             perfil = getattr(cita.paciente, 'perfil', None)
-            f.update(paciente=nombre(cita.paciente), email=cita.paciente.email,
+            f.update(enlace_meet=cita.enlace_meet or "", paciente=nombre(cita.paciente), email=cita.paciente.email,
                      telefono=getattr(perfil, 'telefono', '') or '',
                      emergencia=getattr(perfil, 'telefono_emergencia', '') or '', version=version(ficha(cita)))
             sync = syncs.get(cita.pk)
@@ -387,6 +387,78 @@ def bloquear_doctores(ids):
     return {d.pk: d for d in PerfilPsicologo.objects.select_for_update().filter(pk__in=ids).order_by('pk')}
 
 
+
+def registrar_cita(request, cita, antes=None, accion='crear'):
+    EventoAuditoria.objects.create(
+        usuario=request.user, accion='agenda.' + accion,
+        detalles={'cita_id': cita.pk, 'paciente_id': cita.paciente_id,
+                  'psicologo_id': (antes or ficha(cita))['psicologo_id'],
+                  'antes': antes, 'despues': ficha(cita)})
+
+
+@autorizado
+@require_GET
+def calendario(request):
+    from .views import obtener_citas_calendario_admin
+    desde, hasta = rango(request.GET, 42)
+    eventos = obtener_citas_calendario_admin(Cita.objects.filter(fecha__range=(desde, hasta)))
+    return JsonResponse({'status': 'success', 'eventos': eventos})
+
+
+def modificar_cita(request, op, data):
+    from .views import _generar_codigo_pase
+    referencia = Cita.objects.get(pk=int(data['cita']))
+    paciente = User.objects.select_for_update().get(pk=referencia.paciente_id)
+    bloquear_pagos(paciente)
+    cita = Cita.objects.select_for_update().get(pk=referencia.pk, paciente=paciente)
+    antes = ficha(cita)
+    comprobar_version(data.get('version'), antes)
+    if op.accion == 'cancelar':
+        if cita.estado == 'Cancelada':
+            raise ErrorAgenda('La cita ya fue cancelada.', 409)
+        if cita.estado == 'Pendiente' and PagoCitaPayPal.objects.filter(
+                cita=cita, captura_iniciada=True).exists():
+            raise ErrorAgenda('Hay un cobro en curso. Revisa la conciliación antes de cancelar.', 409)
+        if cita.estado == 'Pendiente' and cita.plan_mensual_id:
+            from .planes_mensuales import _liberar
+            plan = PlanMensual.objects.select_for_update().get(pk=cita.plan_mensual_id, paciente=paciente)
+            if plan.estado != PlanMensual.Estado.RESERVADO:
+                raise ErrorAgenda('Revisa el pago del plan antes de cancelar.', 409)
+            if data.get('cancelar_plan') is not True:
+                raise ErrorAgenda('Confirma la liberación de las cuatro reservas del plan sin pagar.')
+            reservas = list(plan.citas.select_for_update().filter(estado='Pendiente').order_by('pk'))
+            if len(reservas) != 4:
+                raise ErrorAgenda('Revisa el plan. No tiene cuatro reservas pendientes.', 409)
+            _liberar(plan, PlanMensual.Estado.CANCELADO)
+            for reserva in reservas:
+                previa = ficha(reserva)
+                reserva.refresh_from_db()
+                auditar(request, op, previa, ficha(reserva), cita_id=reserva.pk,
+                        paciente_id=paciente.pk, psicologo_id=previa['psicologo_id'])
+            return {'plan_id': plan.pk, 'estado': plan.estado}
+        # La clave única incluye las canceladas. El historial conserva el terapeuta.
+        cita.estado = 'Cancelada'
+        cita.psicologo = None
+        campos = ['estado', 'psicologo']
+    else:
+        modalidad = data.get('modalidad')
+        if modalidad not in MODALIDADES or modalidad == cita.modalidad:
+            raise ErrorAgenda('Selecciona una modalidad distinta y válida.')
+        cita.modalidad = modalidad
+        campos = ['modalidad']
+        if modalidad == 'Presencial' and not cita.codigo_pase:
+            cita.codigo_pase = _generar_codigo_pase()
+            campos.append('codigo_pase')
+            antes['tiene_pase'] = False
+    cita.save(update_fields=campos)
+    despues = ficha(cita)
+    if 'codigo_pase' in campos:
+        despues['tiene_pase'] = True
+    auditar(request, op, antes, despues, cita_id=cita.pk, paciente_id=paciente.pk,
+            psicologo_id=antes['psicologo_id'])
+    return despues
+
+
 def cambios_citas(request, op, data):
     from .views import _psicologo_asignado_servicio
     es_cambio = op.accion == 'transferir'
@@ -414,8 +486,6 @@ def cambios_citas(request, op, data):
         paciente = User.objects.select_for_update().get(pk=referencia.paciente_id)
         bloquear_pagos(paciente)
         cita = vigentes(Cita.objects.select_for_update()).get(pk=referencia.pk, estado__in=['Confirmada', 'Pendiente'])
-        if inicio(cita) <= timezone.now():
-            raise ErrorAgenda('No se modifica una sesión que ya comenzó.')
         comprobar_version(data.get('version'), ficha(cita))
         destino = bloquear_doctores([cita.psicologo_id]).get(cita.psicologo_id)
         if destino is None:
@@ -588,7 +658,7 @@ def ejecutar(request):
         raise ErrorAgenda('Escribe un motivo de 5 a 1000 caracteres.')
     data['motivo'] = motivo
     clave = UUID(data['clave'])
-    acciones = {'reagendar': cambios_citas, 'transferir': cambios_citas, 'reasignar_paciente': transferir, 'configurar': editar_config,
+    acciones = {'cancelar': modificar_cita, 'modalidad': modificar_cita, 'reagendar': cambios_citas, 'transferir': cambios_citas, 'reasignar_paciente': transferir, 'configurar': editar_config,
                 'bloqueo': editar_bloqueo, 'eliminar_bloqueo': editar_bloqueo}
     if data.get('accion') not in acciones:
         raise ErrorAgenda('Acción no disponible.')

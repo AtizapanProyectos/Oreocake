@@ -36,7 +36,31 @@
     const contactos=el('div',undefined,'contact');contacto(contactos,'Celular',c.telefono,'tel:');contacto(contactos,'Correo',c.email,'mailto:');
     if(c.emergencia){contacto(contactos,'Emergencia',c.emergencia,'tel:');contactos.lastElementChild.classList.add('emergency');}info.append(contactos);
     const opciones=el('details',undefined,'cita-options'),acciones=el('div',undefined,'actions');opciones.append(el('summary','Opciones de cita'));
-    if(c.estado==='Confirmada'||(c.estado==='Pendiente'&&c.vacaciones_pendientes?.length))acciones.append(boton('Reagendar',()=>reagendar(c,doc)));
+    if(c.enlace_meet && /^https:\/\/meet\.google\.com\//i.test(c.enlace_meet) && c.estado!=='Cancelada'){
+      const link=el('a','Abrir Google Meet','secondary');
+      link.href=c.enlace_meet; link.target='_blank'; link.rel='noopener noreferrer';
+      info.append(link);
+    }
+    const resumen=c.paciente+' · '+c.fecha+' '+c.hora+' · '+doc.nombre+' · '+c.modalidad+' · '+c.estado;
+    const datos={cita:c.id,version:c.version};
+    const nueva=c.modalidad==='Presencial'?'En línea':'Presencial';
+    acciones.append(boton('Cambiar modalidad',()=>{
+      abrir('Cambiar modalidad','modalidad',{...datos,modalidad:nueva});
+      $('campos-editor').append(el('p',resumen),el('strong','Nueva modalidad · '+nueva),el('p','El enlace de Google Meet se conserva.'));
+      $('guardar').textContent='Cambiar a '+nueva;
+    }));
+    if(c.estado!=='Cancelada')acciones.append(boton('Cancelar cita',()=>{
+      abrir('Cancelar cita #'+c.id,'cancelar',datos);
+      $('campos-editor').append(el('p',resumen),el('strong','Se liberará el horario. Esta acción no reembolsa pagos externos.'));
+      $('guardar').textContent='Confirmar cancelación';
+      if(c.estado==='Pendiente' && c.plan_id){
+        const aviso=checkbox('Autorizo cancelar las cuatro reservas del plan sin pagar #'+c.plan_id+'.','cancelar-plan');
+        aviso.querySelector('input').required=true;
+        $('campos-editor').append(aviso);
+        $('guardar').textContent='Cancelar las cuatro reservas';
+      }
+    }));
+    if(doc.id && ['Confirmada','Pendiente'].includes(c.estado))acciones.append(boton('Reagendar',()=>reagendar(c,doc)));
     if(['Confirmada','Pendiente'].includes(c.estado))acciones.append(boton('Cambiar psicólogo',()=>transferir(c)));
     if(c.sincronizacion&&!['completado','sustituido'].includes(c.sincronizacion.estado)){
       info.append(el('p','Actualización pendiente: '+c.sincronizacion.mensaje,'sync'));
@@ -96,6 +120,47 @@
       if(doc.carga.alerta){const carga=el('p',undefined,'doctor-load');carga.append(el('span','Carga elevada','badge warning'),document.createTextNode(doc.carga.porcentaje+' % de ocupación semanal.'));card.append(carga);}contenido.append(card);
     });
   }
+  let calendario;
+  function mostrarCitas(fecha,eventos){
+    abrir('Citas del '+fechaLabel(fecha),null);
+    const lista=$('campos-editor');
+    if(!eventos.length) lista.append(el('p','Sin citas este día.'));
+    eventos.sort((a,b)=>a.extendedProps.hora.localeCompare(b.extendedProps.hora)).forEach(evento=>{
+      const c=evento.extendedProps;
+      lista.append(el('strong',c.psicologo+' · #'+c.id));
+      const tarjeta=citaCard(c,{id:c.psicologo_id,nombre:c.psicologo});
+      tarjeta.querySelector('details').open=eventos.length===1;
+      lista.append(tarjeta);
+    });
+  }
+  function iniciarMes(){
+    if(!window.FullCalendar){
+      $('error-mes').textContent='No se pudo cargar el calendario. Puedes usar la agenda diaria de abajo.';
+      return;
+    }
+    calendario=new window.FullCalendar.Calendar($('calendario-mes'),{
+      initialView:'dayGridMonth',initialDate:hoy(),locale:'es',firstDay:1,height:'auto',
+      buttonText:{today:'Hoy'},headerToolbar:{left:'prev,next today',center:'',right:'title'},
+      dayMaxEvents:3,moreLinkText:n=>'Ver '+n+' más',displayEventTime:false,
+      events:async (r,ok,fallo)=>{
+        $('error-mes').textContent='';
+        try{
+          const datos=await api($('mes-recepcion').dataset.url,{desde:r.startStr.slice(0,10),hasta:sumar(r.endStr.slice(0,10),-1)});
+          ok(datos.eventos.map(e=>{
+            const c=e.extendedProps;
+            const color=c.estado==='Cancelada'?'#697180':c.modalidad==='Presencial'?'#53419a':'#096b68';
+            return {...e,title:c.hora+' · '+(c.estado==='Cancelada'?'Cancelada · ':'')+c.modalidad+' · '+e.title,color,display:'block'};
+          }));
+        }catch(error){$('error-mes').textContent=error.message;fallo(error);}
+      },
+      eventDidMount:({el,event})=>{el.title=event.title+' · '+event.extendedProps.psicologo;},
+      eventClick:({event})=>mostrarCitas(event.extendedProps.fecha,[event]),
+      dateClick:({dateStr})=>mostrarCitas(dateStr,calendario.getEvents().filter(e=>e.extendedProps.fecha===dateStr))
+    });
+    calendario.render();
+    $('mes-recepcion').addEventListener('toggle',()=>calendario.updateSize());
+  }
+  iniciarMes();
   async function cargar() {
     const revision=++consulta;$('estado').textContent='Consultando agendas…';$('estado').classList.remove('is-error');$('contenido').setAttribute('aria-busy','true');
     try{let desde=$('fecha').value,hasta=desde;if($('vista').value==='semana'){const weekday=new Date(desde+'T12:00:00Z').getUTCDay();desde=sumar(desde,-((weekday+6)%7));hasta=sumar(desde,6);}
@@ -146,11 +211,12 @@
   }
   async function historial(psicologo=''){abrir('Historial de cambios',null);try{const r=await api(app.dataset.historial,{psicologo});if(!r.eventos.length)$('campos-editor').append(el('p','Sin cambios registrados desde este módulo.'));r.eventos.forEach(e=>{const d=el('details');d.append(el('summary',new Date(e.fecha).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})+' · '+e.usuario+' · '+e.accion),el('pre',JSON.stringify(e.detalles,null,2),'history'));$('campos-editor').append(d);});}catch(e){$('error-editor').textContent=e.message;}}
   $('form-editor').addEventListener('submit',async e=>{e.preventDefault();if(!accion||guardando)return;guardando=true;$('error-editor').textContent='';$('guardar').disabled=true;$('cerrar').disabled=true;try{await preparacion;const data={...solicitud,accion,clave:crypto.randomUUID(),motivo:$('motivo').value};if(accion==='configurar')data.esta_activo=$('acepta_nuevos').checked;
+    if(accion==='cancelar' && $('cancelar-plan'))data.cancelar_plan=$('cancelar-plan').checked;
     if(['reagendar','transferir'].includes(accion)){if(accion==='transferir'&&!data.psicologo)throw new Error('Selecciona primero el psicólogo de destino.');data.citas=[...$('campos-editor').querySelectorAll('[data-cita]')].map(n=>n.leer());if(data.citas.some(c=>!c.fecha||!c.hora))throw new Error('Selecciona un horario disponible para cada cita.');['excepcion_genero','acepta_carga'].forEach(k=>data[k]=$(k)?.checked||false);}
     if(accion==='bloqueo'){Object.assign(data,leerBloqueo());if(!data.tramos.length)throw new Error('Añade al menos una fecha o periodo.');data.fecha=data.tramos[0].fecha;}
     // Conservar la clave si se pierde la respuesta: un reenvío idéntico no repite la acción.
     const hash=JSON.stringify({...data,clave:null});if($('form-editor').dataset.solicitud===hash)data.clave=$('form-editor').dataset.clave;else{$('form-editor').dataset.solicitud=hash;$('form-editor').dataset.clave=data.clave;}
-    if(accion==='reintentar'){data.no_entregado_verificado=$('no_entregado_verificado').checked;await api('/recep-59/agenda/sincronizacion/'+data.id+'/',null,data);}else{await api(app.dataset.ejecutar,null,data);}if(accion==='bloqueo'){$('fecha').value=data.fecha;$('vista').value='dia';}$('editor').close();await cargar();$('estado').textContent+=' · Cambio guardado.';
+    if(accion==='reintentar'){data.no_entregado_verificado=$('no_entregado_verificado').checked;await api('/recep-59/agenda/sincronizacion/'+data.id+'/',null,data);}else{await api(app.dataset.ejecutar,null,data);}if(accion==='bloqueo'){$('fecha').value=data.fecha;$('vista').value='dia';}$('editor').close();calendario?.refetchEvents();await cargar();$('estado').textContent+=' · Cambio guardado.';
   }catch(err){$('error-editor').textContent=err.message;}finally{guardando=false;$('guardar').disabled=false;$('cerrar').disabled=false;}});
   $('cerrar').addEventListener('click',()=>{if(guardando)return;generacion++;$('editor').close();});$('editor').addEventListener('cancel',e=>{if(guardando)e.preventDefault();else generacion++;});$('filtros').addEventListener('submit',e=>{e.preventDefault();cargar();});$('historial').addEventListener('click',()=>historial($('psicologo').value));$('dia-anterior').addEventListener('click',()=>{$('fecha').value=sumar($('fecha').value,$('vista').value==='semana'?-7:-1);cargar();});$('dia-siguiente').addEventListener('click',()=>{$('fecha').value=sumar($('fecha').value,$('vista').value==='semana'?7:1);cargar();});$('ir-hoy').addEventListener('click',()=>{$('fecha').value=hoy();$('vista').value='dia';cargar();});$('fecha').value=hoy();cargar();
 })();

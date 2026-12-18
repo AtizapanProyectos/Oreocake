@@ -20,6 +20,9 @@ def actualizar_calendar(cita):
         'end': {'dateTime': (inicio + timedelta(minutes=50 if cita.tipo_sesion == 'individual' else 60)).isoformat(), 'timeZone': 'America/Mexico_City'},
         'attendees': [{'email': correo} for correo in sorted(correos)],
     }
+    if cita.enlace_meet and not cita.id_evento_google:
+        # Una sala externa sin evento asociado no debe sustituirse al reagendar.
+        return
     eventos = _servicio_calendar().events()
     if not cita.id_evento_google:
         # ID estable: una respuesta perdida no crea dos reuniones al reintentar.
@@ -29,7 +32,7 @@ def actualizar_calendar(cita):
         evento = eventos.patch(calendarId='primary', eventId=cita.id_evento_google,
                                sendUpdates='all', body=body).execute()
     except HttpError as error:
-        if error.resp.status != 404 or not cita.id_evento_google.startswith('hopeagenda'):
+        if cita.enlace_meet or error.resp.status != 404 or not cita.id_evento_google.startswith('hopeagenda'):
             raise
         try:
             evento = eventos.insert(calendarId='primary', sendUpdates='all', conferenceDataVersion=1,
@@ -43,7 +46,7 @@ def actualizar_calendar(cita):
     enlace = evento.get('hangoutLink') or cita.enlace_meet
     if not enlace:
         raise ValueError('Meet aún está preparando el enlace; se volverá a consultar.')
-    if enlace != cita.enlace_meet:
+    if not cita.enlace_meet:
         cita.enlace_meet = enlace
         cita.save(update_fields=['enlace_meet'])
 

@@ -216,6 +216,35 @@ class PlanMensualTests(TestCase):
         self.assertEqual(plan.citas.filter(estado='Cancelada', psicologo=None).count(), 4)
         self.assertEqual(self.actualizar(plan, 'capturar').status_code, 409)
 
+    def test_cancelar_reserva_de_plan_exige_confirmacion_y_audita_cada_cita(self):
+        from .agenda_recepcion import ficha, version
+        self.assertEqual(self.reservar().status_code, 200)
+        self.client.force_login(self.admin)
+        cita = Cita.objects.first()
+        datos = dict(accion='cancelar', cita=cita.pk, version=version(ficha(cita)),
+                     clave=str(uuid4()), motivo='Cancelación del plan a solicitud del paciente')
+        url = reverse('recepcion_agenda_ejecutar')
+        self.assertEqual(self.client.post(url, datos, content_type='application/json').status_code, 400)
+        self.assertEqual(Cita.objects.filter(estado='Pendiente').count(), 4)
+        datos['cancelar_plan'] = True
+        self.assertEqual(self.client.post(url, datos, content_type='application/json').status_code, 200)
+        self.assertEqual(Cita.objects.filter(estado='Cancelada', psicologo=None).count(), 4)
+        self.assertEqual(PlanMensual.objects.get().estado, 'cancelado')
+        self.assertEqual(EventoAuditoria.objects.filter(accion='agenda.cancelar').count(), 4)
+
+    def test_solo_recepcion_puede_iniciar_plan_en_quince_minutos(self):
+        ahora = timezone.localtime().replace(year=self.inicio.year, month=self.inicio.month,
+                                             day=self.inicio.day, hour=9, minute=45)
+        with patch('django.utils.timezone.now', return_value=ahora):
+            self.assertEqual(self.reservar().status_code, 400)
+            self.client.force_login(self.admin)
+            self.assertEqual(self.reservar(paciente_id=self.paciente.pk).status_code, 400)
+            respuesta = self.client.post(reverse('recepcion_plan_reservar'),
+                                         {**self.datos, 'paciente_id': self.paciente.pk})
+            self.assertEqual(respuesta.status_code, 200, respuesta.content)
+            self.assertEqual(EventoAuditoria.objects.filter(usuario=self.admin, accion='agenda.crear',
+                             detalles__despues__estado='Confirmada').count(), 4)
+
     def test_admin_agenda_sin_cobrar_y_sin_consentimiento(self):
         ConsentimientoInformado.objects.all().delete()
         self.client.force_login(self.admin)

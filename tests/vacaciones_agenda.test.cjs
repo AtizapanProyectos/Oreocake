@@ -27,7 +27,7 @@ function entorno() {
     showModal(){this.open=true;} close(){this.open=false;}
   }
   const document={cookie:'csrftoken=prueba',getElementById:id=>ids.get(id),createElement:t=>new Elemento(t),createElementNS:(_,t)=>new Elemento(t),createTextNode:t=>Object.assign(new Elemento('#text'),{textContent:t})};
-  for(const id of ['agenda-app','estado','contenido','fecha','vista','psicologo','modalidad','servicio','canceladas','fecha-label','titulo-listado','editor','titulo-editor','campos-editor','motivo','error-editor','confirmacion-editor','guardar','cerrar','icono-editor','form-editor','filtros','historial','dia-anterior','dia-siguiente','ir-hoy']){const n=document.createElement(['vista','servicio','psicologo'].includes(id)?'select':'div');n.id=id;}
+  for(const id of ['mes-recepcion','calendario-mes','error-mes','agenda-app','estado','contenido','fecha','vista','psicologo','modalidad','servicio','canceladas','fecha-label','titulo-listado','editor','titulo-editor','campos-editor','motivo','error-editor','confirmacion-editor','guardar','cerrar','icono-editor','form-editor','filtros','historial','dia-anterior','dia-siguiente','ir-hoy']){const n=document.createElement(['vista','servicio','psicologo'].includes(id)?'select':'div');n.id=id;}
   const app=ids.get('agenda-app');app.dataset={datos:'/datos',disponibilidad:'/disponibilidad',candidatos:'/candidatos',ejecutar:'/ejecutar',historial:'/historial',bloqueos:'/bloqueos',previsualizar:'/previsualizar'};
   for(const [id,value,text] of [['vista','dia','Día'],['servicio','individual','Individual'],['psicologo','','Todo el equipo']]){const o=document.createElement('option');o.value=value;o.textContent=text;ids.get(id).append(o);}
   const tramos=[{id:21,fecha:'2026-12-02',fecha_fin:'2026-12-05',dia_completo:true,hora_inicio:null,hora_fin:null,categoria:'vacaciones',motivo:'Vacaciones de diciembre',grupo:'grupo-1',activo:true},{id:22,fecha:'2026-12-20',fecha_fin:null,dia_completo:false,hora_inicio:'14:00',hora_fin:'16:00',categoria:'vacaciones',motivo:'Vacaciones de diciembre',grupo:'grupo-1',activo:true}];
@@ -41,11 +41,17 @@ function entorno() {
     const result=ruta==='/datos'?{psicologos:[doctor]}:ruta==='/bloqueos'?{bloqueos:[bloque],pagina:1,hay_mas:false}:ruta==='/previsualizar'?{citas_pendientes:[{id:1,fecha:'2026-12-03',hora:'10:00',paciente:'Consultante de prueba',estado:'Confirmada'}]}:{};
     return {ok:true,json:async()=>({status:'success',...result})};
   };
-  vm.runInNewContext(fs.readFileSync('static/js/recepcion_agenda.js','utf8'),{document,fetch,URL,Intl,Date,crypto:{randomUUID},location:{origin:'https://hope.test'},console});
+  let mes;
+  const window={FullCalendar:{Calendar:class {
+    constructor(el,opts){mes=opts;}
+    render(){}
+    refetchEvents(){}
+  }}};
+  vm.runInNewContext(fs.readFileSync('static/js/recepcion_agenda.js','utf8'),{window,document,fetch,URL,Intl,Date,crypto:{randomUUID},location:{origin:'https://hope.test'},console});
   const settle=async()=>{await new Promise(setImmediate);await new Promise(setImmediate);};
   const botones=n=>n.querySelectorAll('button');
   const pulsar=async(n,text)=>{const b=botones(n).find(b=>b.textContent===text);assert.ok(b,'Botón: '+text);await b.emit('click');await settle();};
-  return {ids,app,doctor,peticiones,settle,pulsar,botones,fallar:()=>{fallarGuardado=true;},diferirPreview:()=>{let resolver;previewDiferida=new Promise(r=>{resolver=r;});return resolver;}};
+  return {mes,ids,app,doctor,peticiones,settle,pulsar,botones,fallar:()=>{fallarGuardado=true;},diferirPreview:()=>{let resolver;previewDiferida=new Promise(r=>{resolver=r;});return resolver;}};
 }
 
 test('edita todo el conjunto, conserva versiones y alterna día completo y horarios',async()=>{
@@ -89,4 +95,21 @@ test('no permite guardar después de quitar todas las fechas',async()=>{
   e.ids.get('motivo').value='Vacaciones sin fechas';await e.ids.get('form-editor').emit('submit');
   assert.match(e.ids.get('error-editor').textContent,/Añade al menos una fecha/);
   assert.equal(e.peticiones.filter(p=>p.ruta==='/ejecutar').length,0);
+});
+
+test('desde el mes permite cambiar modalidad y cancelar con versión y motivo',async()=>{
+  const e=entorno();await e.settle();
+  const cita={id:32,fecha:'2026-12-22',hora:'10:00',paciente:'Consultante',psicologo:'Ana',psicologo_id:1,modalidad:'Presencial',estado:'Confirmada',version:'v1'};
+  for(const [texto,accion] of [['Cambiar modalidad','modalidad'],['Cancelar cita','cancelar']]){
+    e.mes.eventClick({event:{extendedProps:cita}});
+    await e.pulsar(e.ids.get('campos-editor'),texto);
+    e.ids.get('motivo').value='Cambio solicitado';
+    await e.ids.get('form-editor').emit('submit');
+    const {data}=e.peticiones.filter(p=>p.ruta==='/ejecutar').at(-1);
+    assert.equal(data.accion,accion);
+    assert.equal(data.cita,32);
+    assert.equal(data.version,'v1');
+    assert.equal(data.motivo,'Cambio solicitado');
+    if(accion==='modalidad')assert.equal(data.modalidad,'En línea');
+  }
 });

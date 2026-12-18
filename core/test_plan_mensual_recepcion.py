@@ -15,7 +15,7 @@ class PlanMensualRecepcionTests(TestCase):
                 self.assertContains(respuesta, 'sin generar un cobro')
                 self.assertContains(respuesta, 'id="pm-dialog"', count=1)
                 self.assertContains(respuesta, 'data-admin="true"')
-                self.assertContains(respuesta, reverse('plan_mensual_reservar'))
+                self.assertContains(respuesta, reverse('recepcion_plan_reservar'))
                 self.assertContains(respuesta, 'js/plan_mensual.js', count=1)
                 self.assertNotContains(respuesta, 'id="pm-paypal-botones"')
 

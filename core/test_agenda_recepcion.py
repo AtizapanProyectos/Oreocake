@@ -58,6 +58,39 @@ class AgendaRecepcionTests(TestCase):
         return {'accion':'reagendar','cita':self.cita.pk,'version':agenda.version(agenda.ficha(self.cita)),
                 'citas':[{'id':self.cita.pk,'fecha':str(self.fecha),'hora':hora}], 'acepta_carga':True}
 
+    def test_mes_modalidad_cancelacion_y_permisos(self):
+        self.cita.enlace_meet = 'https://meet.google.com/abc-defg-hij'
+        self.cita.id_evento_google = 'original'
+        self.cita.save()
+        url = reverse('recepcion_calendario')
+        fechas = {'desde': str(self.fecha), 'hasta': str(self.fecha + timedelta(days=41))}
+        evento = self.client.get(url, fechas).json()['eventos'][0]['extendedProps']
+        self.assertEqual(evento['enlace_meet'], self.cita.enlace_meet)
+        datos = dict(cita=self.cita.pk, version=evento['version'], accion='modalidad', modalidad='En línea')
+        self.client.force_login(self.paciente)
+        self.assertEqual(self.client.get(url, fechas).status_code, 403)
+        for accion in ('modalidad', 'cancelar'):
+            self.assertEqual(self.post(dict(datos, accion=accion)).status_code, 403)
+        self.assertEqual(self.client.post(reverse('recepcion_plan_reservar')).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.post(dict(datos, modalidad='Otra')).status_code, 400)
+        self.assertEqual(self.post(datos).status_code, 200)
+        self.assertEqual(self.post(dict(datos, accion='cancelar')).status_code, 409)
+        self.cita.refresh_from_db()
+        self.assertEqual(self.cita.modalidad, 'En línea')
+        with patch('django.utils.timezone.now', return_value=agenda.inicio(self.cita)-timedelta(minutes=1)):
+            respuesta = self.post(dict(datos, accion='cancelar', version=agenda.version(agenda.ficha(self.cita))))
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+        self.cita.refresh_from_db()
+        self.assertEqual(self.cita.estado, 'Cancelada')
+        self.assertIsNone(self.cita.psicologo_id)
+        self.assertEqual(self.cita.enlace_meet, evento['enlace_meet'])
+        self.assertEqual(self.cita.id_evento_google, 'original')
+        log = agenda.EventoAuditoria.objects.get(accion='agenda.cancelar', usuario=self.admin)
+        self.assertEqual(log.detalles['antes']['psicologo_id'], self.origen.pk)
+        self.assertEqual(log.detalles['despues']['estado'], 'Cancelada')
+        self.crear_cita()
+
     def test_reagenda_sin_anticipacion_ni_excepcion_de_plazos(self):
         ahora = agenda.inicio(self.cita) - timedelta(minutes=15)
         with patch('django.utils.timezone.now', return_value=ahora):
@@ -227,7 +260,7 @@ class AgendaRecepcionTests(TestCase):
     def test_calendar_actualiza_horario_y_asistentes_sin_cambiar_enlace(self,enviar,calendar):
         from .management.commands.sincronizar_agenda_recepcion import sincronizar
         self.cita.modalidad='En línea';self.cita.id_evento_google='evento';self.cita.enlace_meet='https://meet.google.com/abc-defg-hij';self.cita.save()
-        calendar.return_value.events.return_value.patch.return_value.execute.return_value={}
+        calendar.return_value.events.return_value.patch.return_value.execute.return_value={'hangoutLink':'https://meet.google.com/otro'}
         r=self.post(self.traslado());self.assertEqual(r.status_code,200,r.content)
         t=SincronizacionAgenda.objects.get();self.assertEqual(sincronizar(t.pk),'completado')
         body=calendar.return_value.events.return_value.patch.call_args.kwargs['body']

@@ -2004,6 +2004,9 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
                 motivo='Sesión de Seguimiento' if perfil.psicologo_asignado else 'Primera Sesión',
                 codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
             )
+            if es_recepcion:
+                from .agenda_recepcion import registrar_cita
+                registrar_cita(request, cita)
             if reservar_pago:
                 return PagoCitaPayPal.objects.create(
                     cita=cita, monto=precio_info['total'], vence=ahora + timedelta(minutes=15),
@@ -2189,11 +2192,15 @@ def capturar_orden_cita_paypal(request):
             if not pago.captura:
                 captura = capturar_orden(pago, solo_consultar=pago.vence <= timezone.now())
                 cita = Cita.objects.select_for_update().get(pk=pago.cita_id, estado='Pendiente')
+                from .agenda_recepcion import ficha, registrar_cita
+                antes = ficha(cita)
                 _registrar_tratamiento_cita(cita)
                 pago.captura = captura
                 pago.save(update_fields=['captura'])
                 cita.estado = 'Confirmada'
                 cita.save(update_fields=['estado'])
+                if request.user.is_superuser and 'paciente_id' in request.POST:
+                    registrar_cita(request, cita, antes, 'confirmar')
                 transaction.on_commit(lambda: _notificar_cita_paciente(cita, request), robust=True)
     except ErrorPayPal as error:
         if error.detalle in ('INSTRUMENT_DECLINED', 'ORDER_NOT_APPROVED'):
@@ -2219,7 +2226,13 @@ def cancelar_reserva_paypal(request):
         orden=orden, cita__paciente_id=paciente_id,
     ).first()
     if pago and not pago.captura_iniciada:
-        Cita.objects.filter(pk=pago.cita_id, estado='Pendiente').update(estado='Cancelada', psicologo=None)
+        from .agenda_recepcion import ficha, registrar_cita
+        recepcion = request.user.is_superuser and 'paciente_id' in request.POST
+        antes = ficha(pago.cita) if recepcion else None
+        cambios = Cita.objects.filter(pk=pago.cita_id, estado='Pendiente').update(estado='Cancelada', psicologo=None)
+        if cambios and recepcion:
+            pago.cita.refresh_from_db()
+            registrar_cita(request, pago.cita, antes, 'cancelar')
     return JsonResponse({'status': 'success'})
 
 
@@ -2300,6 +2313,8 @@ def recepcion_conciliar_paypal_manual(request, pago_id):
                 return _respuesta_cita(cita, request)
             if cita.estado != 'Pendiente' or pago.captura:
                 return JsonResponse({'status': 'error', 'message': 'Esta orden ya fue revisada.'}, status=409)
+            from .agenda_recepcion import ficha, registrar_cita
+            antes = ficha(cita)
             if decision == 'confirmar':
                 _registrar_tratamiento_cita(cita)
                 pago.captura = captura
@@ -2311,6 +2326,7 @@ def recepcion_conciliar_paypal_manual(request, pago_id):
                 cita.estado = 'Cancelada'
                 cita.psicologo = None
                 cita.save(update_fields=['estado', 'psicologo'])
+            registrar_cita(request, cita, antes, 'confirmar' if decision == 'confirmar' else 'cancelar')
             EventoAuditoria.objects.create(
                 usuario=request.user, accion='recepcion_paypal_' + decision,
                 detalles={'cita_id': cita.pk, 'orden': pago.orden.removeprefix(PREFIJO_PAYPAL_MANUAL),
@@ -2596,6 +2612,10 @@ def subir_comprobante_transferencia_ajax(request):
             id_evento_google=id_google,
             codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
         )
+
+        if es_recepcion:
+            from .agenda_recepcion import registrar_cita
+            registrar_cita(request, cita)
 
         # Archivo del comprobante: respaldo auditable del pago, archivado con
         # nombre UUID a partir del contenido ya validado por bytes mágicos.
@@ -3387,12 +3407,13 @@ def api_pacientes_paginados(request):
     })
 
 
-def obtener_citas_calendario_admin():
+def obtener_citas_calendario_admin(consulta=None):
     """
     Obtiene todas las citas (pasadas y futuras) de forma ultra rápida usando .values()
     en una única consulta SQL optimizada, evitando sobrecarga de memoria u objetos ORM.
     """
-    citas_vals = Cita.objects.values(
+    citas_vals = (Cita.objects if consulta is None else consulta).values(
+        'id', 'psicologo_id', 'tipo_sesion', 'plan_mensual_id', 'paciente_id',
         'fecha', 'hora', 'estado', 'modalidad', 'enlace_meet',
         'paciente__first_name', 'paciente__last_name', 'paciente__username', 'paciente__email',
         'paciente__perfil__telefono',
@@ -3423,6 +3444,13 @@ def obtener_citas_calendario_admin():
                 'es_tectum': bool(c['paciente__perfil__es_tectum']),
             }
         })
+        if consulta is not None:
+            from .agenda_recepcion import version
+            props = citas_json[-1]['extendedProps']
+            ficha = dict(id=c['id'], paciente_id=c['paciente_id'], psicologo_id=c['psicologo_id'],
+                         fecha=f.isoformat(), hora=h.strftime('%H:%M'), estado=c['estado'],
+                         modalidad=c['modalidad'], servicio=c['tipo_sesion'], plan_id=c['plan_mensual_id'])
+            props.update(ficha, paciente=nombre_pac, version=version(ficha))
     return citas_json
 
 
@@ -5110,6 +5138,9 @@ def admin_guardar_cita_ajax(request, recepcion=False):
             es_tectum=es_tectum_cita,
             codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
         )
+        if recepcion:
+            from .agenda_recepcion import registrar_cita
+            registrar_cita(request, cita)
 
         if modalidad_str == 'En línea':
             from .meet_sesiones import asegurar_meet

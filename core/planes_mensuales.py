@@ -69,7 +69,7 @@ def _configuracion(datos):
     return servicio, modalidad, precio['integrantes_familia'], monto
 
 
-def _fechas(datos):
+def _fechas(datos, recepcion=False):
     from .views import parsear_hora_flexible
 
     try:
@@ -86,7 +86,10 @@ def _fechas(datos):
     ahora = timezone.localtime()
     for fecha, hora in fechas:
         inicio = timezone.make_aware(datetime.combine(fecha, hora))
-        if inicio < ahora + timedelta(hours=2) or fecha > ahora.date() + timedelta(days=90):
+        if recepcion:
+            if inicio <= ahora or fecha > ahora.date() + timedelta(days=90):
+                raise ErrorPlan('Selecciona un horario futuro dentro de los próximos 90 días.')
+        elif inicio < ahora + timedelta(hours=2) or fecha > ahora.date() + timedelta(days=90):
             raise ErrorPlan('Elige horarios con dos horas de anticipación dentro de los próximos 90 días.')
     return fechas
 
@@ -192,7 +195,7 @@ def liberar_planes_vencidos():
 
 
 @require_GET
-def disponibilidad(request):
+def disponibilidad(request, recepcion=False):
     from .views import obtener_slots_psicologo
 
     try:
@@ -204,7 +207,7 @@ def disponibilidad(request):
         liberar_planes_vencidos()
         hoy = timezone.localdate()
         limite = hoy + timedelta(days=90)
-        ahora = timezone.localtime() + timedelta(hours=2)
+        ahora = timezone.localtime() + timedelta(hours=0 if recepcion else 2)
         ocupadas = set(Cita.objects.filter(
             paciente=paciente, estado__in=['Pendiente', 'Confirmada'], fecha__gte=hoy,
         ).values_list('fecha', 'hora'))
@@ -258,7 +261,7 @@ def _confirmar(plan, request):
 
 
 @require_POST
-def reservar(request):
+def reservar(request, recepcion=False):
     from .views import obtener_slots_psicologo_para_dia, parsear_hora_flexible, _generar_codigo_pase
 
     try:
@@ -289,7 +292,7 @@ def reservar(request):
             activo = PlanMensual.objects.filter(paciente=paciente, estado__in=['reservado', 'procesando']).first()
             if activo:
                 raise ErrorPlan('Ya tienes un plan pendiente. Retómalo antes de iniciar otro.', 409)
-            fechas = _fechas(request.POST)
+            fechas = _fechas(request.POST, recepcion)
             if any(Cita.objects.filter(paciente=paciente, fecha=f, hora=h, estado__in=['Confirmada', 'Pendiente']).exists() for f, h in fechas):
                 raise ErrorPlan('Ya tienes una cita o reserva en uno de esos horarios.', 409)
             doctor = None
@@ -329,6 +332,10 @@ def reservar(request):
                 )
             if plan.origen == 'admin':
                 _confirmar(plan, request)
+                if recepcion:
+                    from .agenda_recepcion import registrar_cita
+                    for cita in plan.citas.all():
+                        registrar_cita(request, cita)
                 EventoAuditoria.objects.create(usuario=request.user, accion='plan_mensual_admin', detalles={'plan_id': plan.pk, 'paciente_id': paciente.pk, 'sin_cobro': True})
             return JsonResponse(_serializar(plan))
     except ErrorPlan as error:

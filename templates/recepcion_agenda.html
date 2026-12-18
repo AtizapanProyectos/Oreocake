@@ -20,6 +20,12 @@
 <div class="agenda-fecha"><svg class="ic" aria-hidden="true"><use href="#i-cal"/></svg><div><strong id="fecha-label">Hoy</strong><span>Hora de Ciudad de México</span></div></div>
 </div><svg class="agenda-ola" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true"><path d="M0 46C260 90 410 0 710 34S1120 86 1440 18V80H0Z" fill="#FFD62E"/><path d="M0 55C260 10 480 88 760 45S1160 12 1440 47V80H0Z" fill="#F7F3FE"/></svg></section>
 <main class="wrap agenda-main" id="agenda-app" data-datos="{% url 'recepcion_agenda_datos' %}" data-disponibilidad="{% url 'recepcion_agenda_disponibilidad' %}" data-candidatos="{% url 'recepcion_agenda_candidatos' %}" data-ejecutar="{% url 'recepcion_agenda_ejecutar' %}" data-historial="{% url 'recepcion_agenda_historial' %}" data-bloqueos="{% url 'recepcion_agenda_bloqueos' %}" data-previsualizar="{% url 'recepcion_agenda_previsualizar_bloqueo' %}">
+<details id="mes-recepcion" open data-url="{% url 'recepcion_calendario' %}">
+  <summary>Calendario mensual · Todo el equipo</summary>
+  <p>Selecciona un día para ver sus citas o una cita para gestionarla. Horarios de Ciudad de México.</p>
+  <div id="error-mes" role="alert"></div>
+  <div class="mes-scroll"><div id="calendario-mes"></div></div>
+</details>
 <form id="filtros" class="toolbar"><div class="filter-main">
 <div class="date-navigation"><button type="button" id="dia-anterior" class="icon-button" aria-label="Día anterior"><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button><label>Fecha<input id="fecha" type="date" required></label><button type="button" id="dia-siguiente" class="icon-button" aria-label="Día siguiente"><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button><button type="button" id="ir-hoy" class="secondary">Hoy</button></div>
 <label class="filter-doctor">Psicólogo<select id="psicologo"><option value="">Todo el equipo</option></select></label>
@@ -39,4 +45,4 @@
 <div class="dialog-head"><div class="dialog-symbol" aria-hidden="true"><svg class="ic"><use id="icono-editor" href="#i-cal"/></svg></div><h2 id="titulo-editor"></h2><button type="button" id="cerrar" class="icon-button" aria-label="Cerrar ventana"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
 <div class="dialog-body"><div id="campos-editor"></div><p id="error-editor" role="alert"></p></div>
 <div id="confirmacion-editor" class="dialog-footer"><label>Motivo del cambio<textarea id="motivo" minlength="5" maxlength="1000" required placeholder="Describe por qué se realiza este cambio"></textarea></label><p class="audit-note">El cambio quedará registrado con tu usuario y este motivo.</p><button id="guardar" type="submit">Guardar cambio</button></div>
-</form></dialog><script src="{% static 'js/recepcion_agenda.js' %}" defer></script></body></html>
+</form></dialog><script defer src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script><script src="{% static 'js/recepcion_agenda.js' %}" defer></script></body></html>

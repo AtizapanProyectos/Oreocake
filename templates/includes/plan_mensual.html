@@ -49,8 +49,8 @@
 {% endif %}
 <dialog id="pm-dialog" class="pm-dialog" aria-labelledby="pm-titulo"
     data-admin="{{ plan_admin|yesno:'true,false' }}" data-usuario="{{ request.user.pk }}"
-    data-disponibilidad="{% url 'plan_mensual_disponibilidad' %}"
-    data-reservar="{% url 'plan_mensual_reservar' %}"
+    data-disponibilidad="{% if plan_recepcion %}{% url 'recepcion_plan_disponibilidad' %}{% else %}{% url 'plan_mensual_disponibilidad' %}{% endif %}"
+    data-reservar="{% if plan_recepcion %}{% url 'recepcion_plan_reservar' %}{% else %}{% url 'plan_mensual_reservar' %}{% endif %}"
     data-estado="{% url 'plan_mensual_estado' %}"
     data-actualizar="{% url 'plan_mensual_actualizar' %}">
     <header class="pm-dialog-header">
