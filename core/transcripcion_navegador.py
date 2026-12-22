@@ -15,6 +15,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.cache import never_cache
 
 from .analisis_grabacion import CAMPOS, _solicitar, _texto
+from . import puente
 from .models import AnalisisGrabacionClinica, Cita, GrabacionSesion, HistorialClinico
 
 
@@ -313,6 +314,6 @@ def _bloquear_grabacion(request, cita_id):
     # Mismo orden de bloqueo que el reemplazo de audio.
     cita = Cita.objects.select_for_update().filter(pk=cita_id).first()
     if not cita or not (request.user.is_superuser or
-                        (cita.psicologo_id and cita.psicologo.usuario_id == request.user.id)):
+                        puente.atiende(request.user, cita)):
         raise Http404
     return cita, GrabacionSesion.objects.select_for_update().filter(cita=cita).first()

@@ -62,6 +62,7 @@ from googleapiclient.discovery import build
 from django.conf import settings
 
 from .models import *
+from . import puente
 from .cuestionario_data import CUESTIONARIO_CLINICO
 from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
@@ -489,6 +490,7 @@ def obtener_slots_psicologo(psicologo, fecha_inicio, fecha_fin, tipo_sesion="ind
     # miércoles 7:00 pm, dura 1.5 h (bloquea los slots de 1 h que se solapen).
     bloqueos_globales = contexto['covision'] if contexto is not None else _calcular_bloqueos_covision(fecha_inicio, fecha_fin)
     bloqueos_individuales = {}
+    puente.agregar_ocupacion(psicologo, fecha_inicio, fecha_fin, bloqueos_individuales)
     bloqueos_bd = contexto['bloqueos'] if contexto is not None else BloqueoAgendaPsicologo.en_rango(
         fecha_inicio, fecha_fin + timedelta(days=1)).filter(psicologo=psicologo, activo=True)
     for bloqueo in bloqueos_bd:
@@ -2784,20 +2786,6 @@ def reagendar_cita_ajax(request):
 
     
 
-def _agenda_temporal(psicologo, hoy):
-    # Solo lectura en panel_doctor. HOPE_PUENTE_AGENDA=0 desactiva antes del vencimiento.
-    cuentas = {30: 'psi.yrivera@espaciohope.com', 20: 'psi.msanchez@espaciohope.com'}
-    if (psicologo.pk not in cuentas or hoy > date(2026, 12, 31)
-            or os.getenv('HOPE_PUENTE_AGENDA', '1') != '1'):
-        return [psicologo.pk]
-    perfiles = PerfilPsicologo.objects.filter(
-        pk__in=cuentas, usuario__is_active=True
-    ).select_related('usuario')
-    validos = [p.pk for p in perfiles
-               if (p.usuario.email or p.usuario.username).strip().lower() == cuentas[p.pk]]
-    return validos if len(validos) == 2 else [psicologo.pk]
-
-
 def panel_doctor(request):
     if not request.user.is_authenticated or not hasattr(request.user, 'perfil_psicologo'):
         return redirect('modulo_informativo')
@@ -2807,7 +2795,7 @@ def panel_doctor(request):
     # ✅ FIX 1: Hora local México, no UTC
     now_local = timezone.localtime(timezone.now())
     hoy = now_local.date()
-    agenda = _agenda_temporal(psicologo, hoy)
+    agenda = puente.profesionales(psicologo, hoy)
     hora_actual = now_local.time().replace(second=0, microsecond=0)
 
     # La agenda conserva las citas del día; la ventana de una hora solo
@@ -2826,7 +2814,7 @@ def panel_doctor(request):
 
     for cita in citas_hoy:
         cita.compartida = cita.psicologo_id != psicologo.pk
-        cita.agenda_activa = not cita.compartida and cita.estado == 'Confirmada' and cita.hora >= hora_limite
+        cita.agenda_activa = cita.estado == 'Confirmada' and cita.hora >= hora_limite
 
     # 🔥 NUEVO: Talleres/Grupos de hoy que NO han expirado
     talleres_hoy = Taller.objects.filter(
@@ -2856,9 +2844,9 @@ def panel_doctor(request):
                 'estado': c.estado,
                 'psicologo': c.psicologo.usuario.first_name,
                 'modalidad': c.modalidad,
-                'enlace_meet': (c.enlace_meet or '') if propia else '',
-                'email': (c.paciente.email or 'Sin registrar') if propia else '',
-                'telefono': telefono_pac if propia else ''
+                'enlace_meet': (c.enlace_meet or ''),
+                'email': (c.paciente.email or 'Sin registrar'),
+                'telefono': telefono_pac
             }
         })
 
@@ -2946,13 +2934,16 @@ def obtener_expediente_ajax(request):
     if not request.user.is_authenticated: return JsonResponse({'status': 'error'})
     paciente_id = request.GET.get('paciente_id')
     paciente = User.objects.get(id=paciente_id)
+    equipo = puente.ids(request.user)
+    if not request.user.is_superuser and not puente.vinculado(paciente, equipo):
+        return JsonResponse({'status': 'error'}, status=403)
     perfil = paciente.perfil
     
     # BUSCAMOS LAS CITAS PASADAS EN LUGAR DE SOLO LOS HISTORIALES
     now_local = timezone.localtime(timezone.now())
     citas = Cita.objects.filter(
         paciente=paciente, 
-        psicologo=request.user.perfil_psicologo,
+        psicologo_id__in=equipo,
         fecha__lte=now_local.date()
     ).order_by('-fecha', '-hora').select_related('nota_clinica')
     
@@ -2977,7 +2968,7 @@ def obtener_expediente_ajax(request):
         'telefono_emergencia': perfil.telefono_emergencia or '',
         'focos_rojos': perfil.focos_rojos or '',
         'historia_clinica': perfil.historia_clinica or '',
-        'recomendaciones': perfil.recomendaciones_generales or '',
+        'recomendaciones': perfil.recommendaciones_generales or '',
         'notas_alta': perfil.notas_alta or '',
         'historiales': hist_data
     }})
@@ -2991,20 +2982,22 @@ def guardar_expediente_global_ajax(request):
         paciente_id = request.POST.get('paciente_id')
         try:
             paciente = User.objects.get(id=paciente_id)
+            if not request.user.is_superuser and not puente.vinculado(paciente, puente.ids(request.user)):
+                return JsonResponse({'status': 'error'}, status=403)
             perfil = paciente.perfil
             
-            if 'telefono_emergencia' in request.POST:
-                perfil.telefono_emergencia = request.POST.get('telefono_emergencia')
-            if 'focos_rojos' in request.POST:
-                perfil.focos_rojos = request.POST.get('focos_rojos')
-            if 'historia_clinica' in request.POST:
-                perfil.historia_clinica = request.POST.get('historia_clinica')
-            if 'recomendaciones_generales' in request.POST:
-                perfil.recomendaciones_generales = request.POST.get('recomendaciones_generales')
-            if 'notas_alta' in request.POST:
-                perfil.notas_alta = request.POST.get('notas_alta')
-                
-            perfil.save()
+            campos = {}
+            for nombre in ('telefono_emergencia', 'focos_rojos', 'historia_clinica',
+                           'recomendaciones_generales', 'notas_alta'):
+                if nombre in request.POST:
+                    atributo = 'recommendaciones_generales' if nombre == 'recomendaciones_generales' else nombre
+                    campos[atributo] = request.POST[nombre]
+            if campos:
+                with transaction.atomic():
+                    for atributo, valor in campos.items():
+                        setattr(perfil, atributo, valor)
+                    perfil.save(update_fields=list(campos))
+                    puente.registrar(request.user, 'expediente', paciente, campos=list(campos))
             return JsonResponse({'status': 'success', 'message': 'Actualizado con éxito.'})
         except Exception as e:
             return JsonResponse({'status': 'error', 'message': str(e)})
@@ -3033,12 +3026,9 @@ def guardar_historial_ajax(request):
         paciente = User.objects.filter(pk=paciente_id).first()
         if not paciente:
             return JsonResponse({'status': 'error', 'message': 'No se encontró el paciente.'}, status=404)
-        tiene_acceso = (
-            TratamientoPaciente.objects.filter(paciente=paciente, psicologo_asignado=psicologo).exists()
-            or Cita.objects.filter(paciente=paciente, psicologo=psicologo).exists()
-            or UsuarioPerfil.objects.filter(usuario=paciente, psicologo_asignado=psicologo).exists()
-            or HistorialClinico.objects.filter(paciente=paciente, psicologo=psicologo).exists()
-        )
+        equipo = puente.profesionales(psicologo)
+        tiene_acceso = (puente.vinculado(paciente, equipo) or
+                        HistorialClinico.objects.filter(paciente=paciente, psicologo=psicologo).exists())
         if not tiene_acceso:
             return JsonResponse({'status': 'error', 'message': 'No tienes acceso al expediente de este paciente.'}, status=403)
         archivos = {}
@@ -3070,11 +3060,11 @@ def guardar_historial_ajax(request):
         with transaction.atomic():
             cita = None
             if cita_id:
-                cita = Cita.objects.select_for_update().filter(pk=cita_id, psicologo=psicologo, paciente=paciente).first()
+                cita = Cita.objects.select_for_update().filter(pk=cita_id, psicologo_id__in=equipo, paciente=paciente).first()
                 if not cita:
                     return JsonResponse({'status': 'error', 'message': 'La cita no pertenece a este paciente y psicólogo.'}, status=404)
             if historial_id:
-                historial = HistorialClinico.objects.select_for_update().filter(pk=historial_id, psicologo=psicologo, paciente=paciente).first()
+                historial = HistorialClinico.objects.select_for_update().filter(pk=historial_id, psicologo_id__in=equipo, paciente=paciente).first()
                 if not historial or (cita and historial.cita_id != cita.pk):
                     return JsonResponse({'status': 'error', 'message': 'No se encontró la bitácora de esta sesión.'}, status=404)
             else:
@@ -3083,12 +3073,17 @@ def guardar_historial_ajax(request):
                     if not archivos and all((getattr(existente, c) or '') == valor for c, valor in campos.items()):
                         return JsonResponse({'status': 'success', 'historial_id': existente.pk, 'message': 'La bitácora ya estaba guardada.'})
                     return JsonResponse({'status': 'error', 'message': 'Esta sesión ya tiene una bitácora. Abre Editar para actualizarla; tu texto sigue en el formulario.'}, status=409)
-                historial = HistorialClinico(paciente=paciente, psicologo=psicologo, cita=cita)
+                titular = cita.psicologo_id if cita else psicologo.pk
+                if not cita and len(equipo) > 1 and not puente.vinculado(paciente, [psicologo.pk]):
+                    titular = puente.MICHELLE
+                historial = HistorialClinico(paciente=paciente, psicologo_id=titular, cita=cita)
             for campo, valor in {**campos, **archivos}.items():
                 setattr(historial, campo, valor)
             if historial.notas_sesion.strip():
                 historial.pendiente_revision_audio = False
             historial.save()
+            puente.registrar(request.user, 'editar_nota' if historial_id else 'crear_nota', paciente,
+                             cita_id=historial.cita_id, historial_id=historial.pk, titular_id=historial.psicologo_id)
             if not historial_id and cita:
                 cita.estado = 'Completada'
                 cita.save(update_fields=['estado'])
@@ -3115,7 +3110,8 @@ def detalle_paciente(request, paciente_id):
         return redirect('modulo_informativo')
  
     psicologo = getattr(request.user, 'perfil_psicologo', None)
-    filtro_profesional = {} if request.user.is_superuser else {'psicologo': psicologo}
+    equipo = puente.profesionales(psicologo)
+    filtro_profesional = {} if request.user.is_superuser else {'psicologo_id__in': equipo}
  
     try:
         paciente = User.objects.get(id=paciente_id)
@@ -3123,13 +3119,7 @@ def detalle_paciente(request, paciente_id):
         return redirect('panel_doctor')
  
     # 🔥 MULTISERVICIO: El doctor tiene acceso si tiene un tratamiento, una cita o está asignado en el perfil
-    tiene_acceso = (
-        request.user.is_superuser or
-        TratamientoPaciente.objects.filter(paciente=paciente, psicologo_asignado=psicologo).exists() or
-        Cita.objects.filter(paciente=paciente, psicologo=psicologo).exists() or
-        getattr(paciente.perfil, 'psicologo_asignado', None) == psicologo or
-        request.user.is_superuser
-    )
+    tiene_acceso = request.user.is_superuser or puente.vinculado(paciente, equipo)
     if not tiene_acceso:
         return redirect('panel_doctor')
  
@@ -3252,6 +3242,8 @@ def analizar_grafica_ipp_ajax(request, paciente_id):
 
     try:
         paciente = User.objects.get(id=paciente_id)
+        if not puente.vinculado(paciente, puente.ids(request.user)):
+            return JsonResponse({'status': 'error'}, status=403)
         respuestas = RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('fecha_respuesta')
 
         if not respuestas.exists():
@@ -3794,7 +3786,7 @@ def check_meet_notes(request, cita_id):
 
     try:
         cita = Cita.objects.select_related('psicologo').get(id=cita_id)
-        if not request.user.is_superuser and not (cita.psicologo_id and cita.psicologo.usuario_id == request.user.pk):
+        if not request.user.is_superuser and not puente.atiende(request.user, cita):
             return JsonResponse({'status': 'error', 'message': 'No autorizado para esta sesión.'}, status=403)
         if not cita.id_evento_google:
             return JsonResponse({'status': 'error', 'message': 'Esta cita no tiene un enlace de Meet registrado.'})
@@ -4159,7 +4151,7 @@ def api_generar_bitacora_automatica_meet(request, cita_id):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Utilice POST para solicitar una ejecución.'}, status=405)
     cita = get_object_or_404(Cita.objects.select_related('psicologo'), pk=cita_id)
-    if not request.user.is_superuser and not (cita.psicologo_id and cita.psicologo.usuario_id == request.user.pk):
+    if not request.user.is_superuser and not puente.atiende(request.user, cita):
         return JsonResponse({'status': 'error', 'message': 'No autorizado para esta sesión.'}, status=403)
     exito, mensaje = generar_bitacora_automatica_meet(
         cita_id,
@@ -4284,7 +4276,7 @@ def obtener_bitacora(request, historial_id):
     if not request.user.is_authenticated:
         return JsonResponse({'status': 'error'})
     try:
-        h = HistorialClinico.objects.get(id=historial_id, psicologo=request.user.perfil_psicologo)
+        h = HistorialClinico.objects.get(id=historial_id, psicologo_id__in=puente.ids(request.user))
         return JsonResponse({
             'status': 'success',
             'data': {
@@ -4307,6 +4299,8 @@ def generar_sintesis_ajax(request, paciente_id):
 
     try:
         paciente = User.objects.get(id=paciente_id)
+        if not puente.vinculado(paciente, puente.ids(request.user)):
+            return JsonResponse({'status': 'error'}, status=403)
         psicologo = request.user.perfil_psicologo
 
         # 1. Obtener Cuestionario Inicial
@@ -4321,7 +4315,7 @@ def generar_sintesis_ajax(request, paciente_id):
             contexto_inicial = f"CUESTIONARIO INICIAL (Contexto):\n{cuestionario_texto}\n\n"
 
         # 2. Obtener TODAS las bitácoras en orden cronológico
-        historiales = HistorialClinico.objects.filter(paciente=paciente, psicologo=psicologo, pendiente_revision_audio=False).order_by('fecha_registro')
+        historiales = HistorialClinico.objects.filter(paciente=paciente, psicologo_id__in=puente.ids(request.user), pendiente_revision_audio=False).order_by('fecha_registro')
         bitacoras_texto = ""
         
         for i, h in enumerate(historiales):
@@ -5517,7 +5511,7 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
     paciente = cita.paciente
     presencial = cita.modalidad == 'Presencial'
     es_doctor_visita = request.user.is_authenticated and (
-        request.user.is_superuser or (cita.psicologo and cita.psicologo.usuario_id == request.user.id)
+        request.user.is_superuser or puente.atiende(request.user, cita)
     )
     if presencial and not request.user.is_authenticated:
         request.session['ipp_presencial_pendiente'] = cita.id
@@ -5700,9 +5694,8 @@ def grabacion_sesion(request, cita_id):
         id=cita_id
     )
 
-    # Solo el psicólogo asignado a la cita (o superusuario)
-    es_dueno = (hasattr(request.user, 'perfil_psicologo') and cita.psicologo and
-                cita.psicologo.usuario == request.user) or request.user.is_superuser
+    # Titular, cobertura vigente o superusuario.
+    es_dueno = puente.atiende(request.user, cita) or request.user.is_superuser
     if not es_dueno:
         return redirect('modulo_informativo')
 
@@ -5811,7 +5804,7 @@ def _persistir_grabacion_sesion(cita, preparado, formato, duracion, tamanio, tex
 def _cita_grabacion_autorizada(request, cita_id):
     cita = get_object_or_404(Cita.objects.select_related('psicologo'), id=cita_id, modalidad='Presencial')
     if not request.user.is_authenticated or not (
-        request.user.is_superuser or (cita.psicologo and cita.psicologo.usuario_id == request.user.id)
+        request.user.is_superuser or puente.atiende(request.user, cita)
     ):
         raise Http404
     return cita
@@ -5838,7 +5831,7 @@ def _descargar_archivo_historial(request, nombre, campo):
         raise Http404
     historiales = HistorialClinico.objects.filter(**{campo: nombre})
     if not request.user.is_superuser:
-        historiales = historiales.filter(psicologo__usuario=request.user)
+        historiales = historiales.filter(psicologo_id__in=puente.ids(request.user))
     historial = historiales.only(campo).first()
     if historial is None:
         raise Http404
@@ -5897,9 +5890,8 @@ def api_guardar_grabacion_sesion(request, cita_id):
 
     cita = get_object_or_404(Cita, id=cita_id)
 
-    # Solo el psicólogo asignado a la cita (o superusuario)
-    es_dueno = (hasattr(request.user, 'perfil_psicologo') and cita.psicologo and
-                cita.psicologo.usuario == request.user) or request.user.is_superuser
+    # Titular, cobertura vigente o superusuario.
+    es_dueno = puente.atiende(request.user, cita) or request.user.is_superuser
     if not es_dueno:
         return JsonResponse({'status': 'error', 'message': 'No tienes permiso para grabar esta cita.'}, status=403)
 
@@ -6121,7 +6113,7 @@ def buscar_mis_pacientes_ajax(request):
     pacientes = UsuarioPerfil.objects.filter(es_psicologo=False)
 
     if not request.user.is_superuser:
-        pacientes = pacientes.filter(psicologo_asignado=request.user.perfil_psicologo)
+        pacientes = pacientes.filter(psicologo_asignado_id__in=puente.ids(request.user))
 
     pacientes = pacientes.filter(
         Q(nombre__icontains=q) | Q(usuario__email__icontains=q)
@@ -7355,7 +7347,7 @@ def generar_reporte_checkin_ajax(request):
     psicologo_asignado = getattr(perfil_paciente, 'psicologo_asignado', None)
 
     if not request.user.is_superuser:
-        if not hasattr(request.user, 'perfil_psicologo') or psicologo_asignado != request.user.perfil_psicologo:
+        if not hasattr(request.user, 'perfil_psicologo') or getattr(psicologo_asignado, 'pk', None) not in puente.ids(request.user):
             return JsonResponse({'status': 'error', 'message': 'No autorizado para este paciente'})
 
     try:
@@ -7380,7 +7372,7 @@ def generar_reporte_checkin_psicologo_ajax(request):
     psicologo_asignado = getattr(perfil_paciente, 'psicologo_asignado', None)
 
     if not request.user.is_superuser:
-        if not hasattr(request.user, 'perfil_psicologo') or psicologo_asignado != request.user.perfil_psicologo:
+        if not hasattr(request.user, 'perfil_psicologo') or getattr(psicologo_asignado, 'pk', None) not in puente.ids(request.user):
             return JsonResponse({'status': 'error', 'message': 'No autorizado para este paciente'})
 
     try:

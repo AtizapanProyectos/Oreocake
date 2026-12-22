@@ -7,6 +7,7 @@ from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.views.decorators.http import require_POST
 
+from . import puente
 from .models import Cita
 
 
@@ -45,7 +46,7 @@ def asegurar_meet(cita_id):
 def iniciar_meet(request, cita_id):
     cita = Cita.objects.select_related('psicologo').filter(pk=cita_id).first()
     if not cita or not request.user.is_authenticated or not (
-        request.user.is_superuser or (cita.psicologo_id and cita.psicologo.usuario_id == request.user.pk)
+        request.user.is_superuser or puente.atiende(request.user, cita)
     ):
         raise Http404
     if cita.estado != 'Confirmada' or (cita.modalidad == 'Presencial' and cita.registro_llegada == 'No Vino'):
