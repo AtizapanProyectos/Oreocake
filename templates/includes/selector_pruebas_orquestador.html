@@ -1,0 +1,20 @@
+{% load static %}
+<section class="oc-preview" aria-labelledby="oc-preview-title">
+  <div>
+    <h2 id="oc-preview-title">Fase de pruebas</h2>
+    <p>Elige una cita reciente para simular el flujo con datos ficticios.</p>
+  </div>
+  <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-simular="{% url 'orquestacion_simular_cita' 0 %}">
+    {% csrf_token %}
+    <label for="oc-preview-cita">Cita reciente</label>
+    <select id="oc-preview-cita" required disabled><option value="">Cargando citas…</option></select>
+    <button id="oc-preview-run" type="submit" disabled>Simular flujo</button>
+    {% if gemini_demo_disponible %}
+    <label class="oc-preview-opcion">
+      <input type="checkbox" name="gemini_demo" value="1"> Probar Gemini con un ejercicio ficticio
+    </label>
+    {% endif %}
+  </form>
+  <div id="oc-preview-result" role="status" aria-live="polite"></div>
+</section>
+<script src="{% static 'js/pruebas_orquestador.js' %}" defer></script>

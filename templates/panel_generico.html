@@ -569,6 +569,7 @@ function mostrarErrorCita(mensaje, opts) {
 
         {% include 'snippets/otras_citas_confirmadas.html' %}
         
+        {% include 'includes/estado_reportes_paciente.html' %}
         {% if cita_proxima %}
             {% if cita_proxima.modalidad == 'Presencial' and cita_proxima.estado == 'Confirmada' %}
                 <a href="{% url 'formulario_previo_meet' cita_proxima.id %}" class="btn-brutal">

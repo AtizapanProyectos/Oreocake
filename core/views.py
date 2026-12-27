@@ -175,7 +175,7 @@ COMPATIBILIDAD_MODALIDAD_PSICOLOGO = {
 
 # Mensaje amigable para el paciente que ya lleva sesiones en línea y
 # detecta presencial en el wizard (regla de negocio de esta etapa):
-MENSAJE_PRESENCIAL_CONTACTA = 'Contacta a tu psicólogo para agendar una cita presencial'
+MENSAJE_PRESENCIAL_CONTACTA = 'Este tratamiento inició en línea y continúa en esa modalidad.'
 
 # 🎫 Sede de las sesiones presenciales (única fuente de verdad; los campos
 # usuario/pase/correos leen de aquí).
@@ -209,22 +209,34 @@ MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL = (
 
 
 def _consultas_completadas_pasadas(paciente):
-    ahora = timezone.localtime()
-    return Cita.objects.filter(paciente=paciente, estado='Completada').filter(
-        Q(fecha__lt=ahora.date()) | Q(fecha=ahora.date(), hora__lt=ahora.time()),
-    ).order_by('-fecha', '-hora', '-pk')
+    corte = timezone.localtime() - timedelta(hours=1)
+    return Cita.objects.filter(paciente=paciente).filter(
+        Q(estado='Completada')
+        | Q(estado='Confirmada', modalidad='Presencial', registro_llegada='Vino')
+        | Q(estado='Confirmada', nota_clinica__pendiente_revision_audio=False, nota_clinica__notas_sesion__gt=''),
+    ).filter(
+        Q(fecha__lt=corte.date()) | Q(fecha=corte.date(), hora__lte=corte.time()),
+    ).exclude(registro_llegada='No Vino').order_by('-fecha', '-hora', '-pk')
 
 
-def _tiene_presencial_previa(paciente, psicologo=None):
-    if paciente is None:
-        return False
-    citas = _consultas_completadas_pasadas(paciente).filter(modalidad='Presencial')
-    if psicologo is not None:
-        citas = citas.filter(psicologo=psicologo)
-    return citas.exists()
+def _primera_atendida(paciente, servicio):
+    if paciente is None or not getattr(paciente, 'pk', None):
+        return None
+    precargadas = getattr(paciente, '_primeras_atendidas_para_consulta', {})
+    if servicio in precargadas:
+        return precargadas[servicio]
+    return (_consultas_completadas_pasadas(paciente).filter(tipo_sesion=servicio)
+            .order_by('fecha', 'hora', 'pk').values_list('modalidad', 'psicologo_id').first())
+
+
+def _presencial_bloqueada(paciente, servicio):
+    primera = _primera_atendida(paciente, servicio)
+    return bool(primera and primera[0] == 'En línea')
 
 
 def _modalidad_previa(paciente, servicio='individual'):
+    if _presencial_bloqueada(paciente, servicio):
+        return 'En línea'
     citas = _consultas_completadas_pasadas(paciente)
     return (citas.filter(tipo_sesion=servicio).values_list('modalidad', flat=True).first()
             or citas.values_list('modalidad', flat=True).first() or 'En línea')
@@ -235,14 +247,26 @@ def _virtual_presencial_restringida(psicologo, modalidad):
             and psicologo.modalidad_atencion == 'Presencial')
 
 
-def psicologo_atiende_modalidad(psicologo, modalidad, paciente=None):
+def _error_compatibilidad_asignado(psicologo, servicio, modalidad, paciente):
+    if not psicologo:
+        return None
+    if not getattr(psicologo, CAPACIDAD_POR_TIPO_SESION[servicio], False):
+        return 'Tu terapeuta asignado no tiene habilitado este servicio. Contacta a administración.'
+    if not psicologo_atiende_modalidad(psicologo, modalidad, paciente=paciente, tipo_sesion=servicio):
+        if _virtual_presencial_restringida(psicologo, modalidad):
+            return MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL
+        return 'Tu terapeuta asignado no atiende esta modalidad. Contacta a administración.'
+    return None
+
+
+def psicologo_atiende_modalidad(psicologo, modalidad, paciente=None, tipo_sesion='individual'):
     """
     True si el psicólogo puede atender la modalidad solicitada de la cita.
     La admisión de pacientes nuevos se valida al seleccionar candidatos,
     independientemente de esta compatibilidad.
-    - 'Mixto' responde a ambas modalidades.
-    - 'Presencial' permite virtual únicamente con consulta presencial previa
-      completada y pasada del mismo paciente y psicólogo.
+    - Un tratamiento iniciado en línea continúa en línea.
+    - Un psicólogo presencial puede continuar en línea cuando atendió la
+      primera consulta presencial de ese tratamiento.
     - El default de los registros históricos ('En línea') hace que el
       comportamiento en línea sea idéntico al de antes del cambio.
     - 'Mixto' como modalidad de cita no está habilitado aún (solo En línea /
@@ -251,12 +275,15 @@ def psicologo_atiende_modalidad(psicologo, modalidad, paciente=None):
     if psicologo is None:
         return False
     modalidad = modalidad or 'En línea'
+    primera = _primera_atendida(paciente, tipo_sesion)
+    if modalidad == 'Presencial' and primera and primera[0] == 'En línea':
+        return False
     modalidades_permitidas = COMPATIBILIDAD_MODALIDAD_PSICOLOGO.get(modalidad, ['En línea', 'Mixto'])
     # ⚠️ Importante: getattr con default 'En línea' para que registros
     # históricos (o filas creadas sin pasar por el ORM) no queden excluidos.
     modalidad_psicologo = getattr(psicologo, 'modalidad_atencion', 'En línea') or 'En línea'
     if modalidad == 'En línea' and modalidad_psicologo == 'Presencial':
-        return _tiene_presencial_previa(paciente, psicologo)
+        return primera == ('Presencial', psicologo.pk)
     return modalidad_psicologo in modalidades_permitidas
 
 # =========================================================================
@@ -449,7 +476,7 @@ def obtener_slots_psicologo(psicologo, fecha_inicio, fecha_fin, tipo_sesion="ind
     if not getattr(psicologo, campo_capacidad, False):
         return {}
 
-    if not psicologo_atiende_modalidad(psicologo, modalidad, paciente=paciente):
+    if not psicologo_atiende_modalidad(psicologo, modalidad, paciente=paciente, tipo_sesion=tipo_sesion):
         return {}
 
     esquemas_rango = getattr(psicologo, '_esquemas_rango', None)
@@ -538,13 +565,12 @@ def obtener_slots_psicologo(psicologo, fecha_inicio, fecha_fin, tipo_sesion="ind
 
             while slot_actual < fin_turno:
                 hora_slot = slot_actual.time()
-                es_hora_comida = False
-                if tiene_comida and h_comida_ini <= hora_slot < h_comida_fin:
-                    es_hora_comida = True
-
-                # 🔥 NUEVO: Verificamos si la fecha y hora actuales están en la lista de bloqueos
-                es_bloqueado_global = (dia_actual, hora_slot) in bloqueos_globales
                 fin_slot = slot_actual + timedelta(hours=1)
+                es_hora_comida = tiene_comida and (
+                    slot_actual < datetime.combine(dia_actual, h_comida_fin)
+                    and fin_slot > datetime.combine(dia_actual, h_comida_ini)
+                )
+                es_bloqueado_global = (dia_actual, hora_slot) in bloqueos_globales
                 intervalos = bloqueos_individuales.get(dia_actual, [])
                 if fin_slot.date() != dia_actual:
                     intervalos = intervalos + bloqueos_individuales.get(fin_slot.date(), [])
@@ -1415,7 +1441,7 @@ def panel_generico(request):
     if psicologo_inicial and (
             not getattr(psicologo_inicial, CAPACIDAD_POR_TIPO_SESION[tipo_sesion_inicial], False)
             or (not _virtual_presencial_restringida(psicologo_inicial, 'En línea')
-                and not psicologo_atiende_modalidad(psicologo_inicial, 'En línea', paciente=request.user))):
+                and not psicologo_atiende_modalidad(psicologo_inicial, 'En línea', paciente=request.user, tipo_sesion=tipo_sesion_inicial))):
         psicologo_inicial = None
 
     if psicologo_inicial:
@@ -1488,14 +1514,29 @@ def panel_generico(request):
         cita__paciente=request.user, cita__estado='Pendiente', captura_iniciada=True,
     ).exclude(orden__startswith=PREFIJO_PAYPAL_MANUAL).values_list('orden', flat=True).first()
 
+    from django.db.models import Exists, OuterRef
+    reportes_paciente = ReporteClinicoPDF.objects.filter(
+        cita_id=OuterRef('pk'), paciente=request.user, tipo_destinatario='paciente',
+    )
+    citas_reportes = list(Cita.objects.filter(
+        paciente=request.user, fecha__gte=date(2027, 1, 1), fecha__lte=hoy,
+        es_beneficios=es_beneficios, estado__in=('Confirmada', 'Completada'),
+    ).filter(**({} if es_beneficios else {'es_tectum': es_usuario_tectum}))
+        .exclude(registro_llegada='No Vino')
+        .filter(Q(fecha__lt=hoy) | Q(hora__lte=now_local.time()))
+        .annotate(pdf_registrado=Exists(reportes_paciente.exclude(archivo_pdf='')),
+                  pdf_enviado=Exists(reportes_paciente.filter(correo_enviado=True)))
+        .order_by('-fecha', '-hora', '-pk')[:10])
+
     respuesta = render(request, plantilla_panel, {
         'dias_disponibles_json': dias_json,
         'virtual_restringida': (_virtual_presencial_restringida(psicologo_inicial, 'En línea')
-                               and not psicologo_atiende_modalidad(psicologo_inicial, 'En línea', paciente=request.user)),
+                               and not psicologo_atiende_modalidad(psicologo_inicial, 'En línea', paciente=request.user, tipo_sesion=tipo_sesion_inicial)),
         'atiende_presencial': bool(psicologo_inicial and psicologo_inicial.modalidad_atencion in ('Presencial', 'Mixto')),
         'mensaje_virtual_restringida': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL,
         'dias_disponibles': dias_html,
         'cita_proxima': cita_proxima,
+        'citas_reportes': citas_reportes,
         'otras_citas_proximas': citas_proximas[1:] + otras_organizaciones,
         'orden_paypal_pendiente': orden_pendiente,
         'perfil': perfil_usuario,
@@ -1698,8 +1739,7 @@ def obtener_disponibilidad_por_tipo_ajax(request):
     # 🏢 Regla de negocio presencial: paciente con sesiones en línea previas
     # no agenda presencial desde el wizard (mensaje amigable, sin bloquearlo
     # por su historial para la modalidad en línea).
-    if (modalidad == 'Presencial' and Cita.objects.filter(paciente=request.user, modalidad='En línea').exists()
-            and not _tiene_presencial_previa(request.user)):
+    if modalidad == 'Presencial' and _presencial_bloqueada(request.user, tipo_sesion):
         return JsonResponse({
             'status': 'error',
             'bloqueado_presencial': True,
@@ -1724,24 +1764,24 @@ def obtener_disponibilidad_por_tipo_ajax(request):
 
     hoy = timezone.localtime(timezone.now()).date()
     fecha_limite = hoy + timedelta(days=90)
-    campo_capacidad = CAPACIDAD_POR_TIPO_SESION.get(tipo_sesion, 'atiende_individual')
 
     # Buscamos si tiene psicólogo asignado específicamente en TratamientoPaciente para esta modalidad
     psicologo_asignado = _psicologo_asignado_servicio(request.user, tipo_sesion)
 
-    if (_virtual_presencial_restringida(psicologo_asignado, modalidad)
-            and not psicologo_atiende_modalidad(psicologo_asignado, modalidad, paciente=request.user)):
-        return JsonResponse({'status': 'error', 'dias': {}, 'virtual_habilitada': False,
-                             'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL})
+    bloqueo = _error_compatibilidad_asignado(psicologo_asignado, tipo_sesion, modalidad, request.user)
+    if bloqueo:
+        return JsonResponse({'status': 'error', 'dias': {}, 'es_asignado': True,
+            'psicologo_asignado': psicologo_asignado.usuario.first_name, 'message': bloqueo,
+            'virtual_habilitada': not _error_compatibilidad_asignado(psicologo_asignado, tipo_sesion, 'En línea', request.user)})
 
-    if psicologo_asignado and getattr(psicologo_asignado, campo_capacidad, False) and psicologo_atiende_modalidad(psicologo_asignado, modalidad, paciente=request.user):
+    if psicologo_asignado:
         dias_json = obtener_slots_psicologo(psicologo_asignado, hoy, fecha_limite, tipo_sesion=tipo_sesion, modalidad=modalidad, paciente=request.user)
         doc_nombre = psicologo_asignado.usuario.first_name if psicologo_asignado.usuario else ""
         return JsonResponse({
             'status': 'success',
             'dias': dias_json,
             'psicologo_asignado': doc_nombre,
-            'virtual_habilitada': psicologo_atiende_modalidad(psicologo_asignado, 'En línea', paciente=request.user),
+            'virtual_habilitada': psicologo_atiende_modalidad(psicologo_asignado, 'En línea', paciente=request.user, tipo_sesion=tipo_sesion),
             'es_asignado': True
         })
     else:
@@ -1908,29 +1948,15 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
             # 🏢 Validación en SERVIDOR de la regla presencial (además de la que
             # corre en disponibilidad): un paciente que ya llevó sesiones en
             # línea no agendar presencial desde el wizard.
-            if not es_recepcion and modalidad_str == 'Presencial' and Cita.objects.filter(
-                paciente=paciente, modalidad='En línea'
-            ).exists() and not _tiene_presencial_previa(paciente):
+            if modalidad_str == 'Presencial' and _presencial_bloqueada(paciente, tipo_sesion_str):
                 return JsonResponse({'status': 'error', 'message': MENSAJE_PRESENCIAL_CONTACTA})
 
             # 🔥 MULTISERVICIO: Buscamos si ya tiene psicólogo asignado a este servicio específico
             psicologo = _psicologo_asignado_servicio(paciente, tipo_sesion_str)
 
-            # Si el doctor de este tratamiento ya no atiende esta modalidad, permitimos reasignar un especialista
-            if psicologo and not getattr(psicologo, campo_capacidad, False):
-                psicologo = None
-
-            # 🏢 Validación en SERVIDOR: el psicólogo asignado debe corresponder
-            # a la modalidad solicitada (Presencial solo con Presencial/Mixto;
-            # en línea el resultado es idéntico al histórico). Además, en
-            # presencial no se asume que "su" psicólogo atiende presencial:
-            # si no lo hace, cae al pool compatible y se reasigna el especialista.
-            if psicologo and not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=paciente):
-                if _virtual_presencial_restringida(psicologo, modalidad_str):
-                    return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
-                if modalidad_str == 'Presencial' and not es_recepcion:
-                    return JsonResponse({'status': 'error', 'message': 'Contacta a tu psicólogo para agendar una cita presencial'})
-                psicologo = None
+            bloqueo = _error_compatibilidad_asignado(psicologo, tipo_sesion_str, modalidad_str, paciente)
+            if bloqueo:
+                return JsonResponse({'status': 'error', 'message': bloqueo}, status=409)
 
             # La excepción de admisión solo aplica al terapeuta vigente compatible.
             es_nueva_asignacion = psicologo is None
@@ -2022,11 +2048,20 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
     return JsonResponse({'status': 'error'}, status=405)
 
 
+@transaction.atomic
 def _registrar_tratamiento_cita(cita):
-    TratamientoPaciente.objects.update_or_create(
+    tratamiento, creado = TratamientoPaciente.objects.select_for_update().get_or_create(
         paciente_id=cita.paciente_id, tipo_servicio=cita.tipo_sesion,
         defaults={'psicologo_asignado_id': cita.psicologo_id, 'activo': True},
     )
+    if not creado:
+        if tratamiento.activo and tratamiento.psicologo_asignado_id:
+            if tratamiento.psicologo_asignado_id != cita.psicologo_id:
+                return
+        else:
+            tratamiento.psicologo_asignado_id = cita.psicologo_id
+            tratamiento.activo = True
+            tratamiento.save(update_fields=('psicologo_asignado', 'activo', 'fecha_actualizacion'))
     UsuarioPerfil.objects.filter(usuario_id=cita.paciente_id, psicologo_asignado__isnull=True).update(
         psicologo_asignado_id=cita.psicologo_id,
     )
@@ -2499,6 +2534,9 @@ def subir_comprobante_transferencia_ajax(request):
 
     campo_capacidad = CAPACIDAD_POR_TIPO_SESION[tipo_sesion_str]
 
+    if modalidad_str == 'Presencial' and _presencial_bloqueada(usuario, tipo_sesion_str):
+        return JsonResponse({'status': 'error', 'message': MENSAJE_PRESENCIAL_CONTACTA}, status=409)
+
     try:
         fecha_obj = datetime.strptime(fecha_str, '%Y-%m-%d').date()
         hora_obj = parsear_hora_flexible(hora_str)
@@ -2507,13 +2545,9 @@ def subir_comprobante_transferencia_ajax(request):
         # 🔥 MULTISERVICIO: psicólogo ya asignado a este servicio (idéntico a guardar_cita_ajax)
         psicologo = _psicologo_asignado_servicio(usuario, tipo_sesion_str)
 
-        if psicologo and not getattr(psicologo, campo_capacidad, False):
-            psicologo = None
-
-        if psicologo and not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=usuario):
-            if _virtual_presencial_restringida(psicologo, modalidad_str):
-                return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
-            psicologo = None
+        bloqueo = _error_compatibilidad_asignado(psicologo, tipo_sesion_str, modalidad_str, usuario)
+        if bloqueo:
+            return JsonResponse({'status': 'error', 'message': bloqueo}, status=409)
 
         # Asignación automática idéntica a guardar_cita_ajax (mismo orden y desempate aleatorio)
         if psicologo and hora_obj.strftime('%I:%M %p') not in obtener_slots_psicologo_para_dia(
@@ -2570,16 +2604,6 @@ def subir_comprobante_transferencia_ajax(request):
             if not psicologo:
                 psicologo = psicologos_libres.order_by('carga_historica', '?').first()
 
-            TratamientoPaciente.objects.update_or_create(
-                paciente=usuario,
-                tipo_servicio=tipo_sesion_str,
-                defaults={'psicologo_asignado': psicologo, 'activo': True}
-            )
-
-            if not perfil.psicologo_asignado:
-                perfil.psicologo_asignado = psicologo
-                perfil.save(update_fields=['psicologo_asignado'])
-
             if Cita.objects.filter(psicologo=psicologo, fecha=fecha_obj, hora=hora_obj, estado='Confirmada').exists():
                 return JsonResponse({'status': 'error', 'message': 'El horario fue ocupado mientras terminabas. Elige otro horario y vuelve a subir tu comprobante.'})
         else:
@@ -2589,7 +2613,7 @@ def subir_comprobante_transferencia_ajax(request):
         # Google Meet (degradación silenciosa igual que guardar_cita_ajax: si falla Google, la cita existe sin Meet)
         # Meet se prepara con la cita persistida; presencial conserva su pase.
         psicologo = PerfilPsicologo.objects.select_for_update().get(pk=psicologo.pk)
-        if not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=usuario):
+        if not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=usuario, tipo_sesion=tipo_sesion_str):
             return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
         if hora_obj.strftime('%I:%M %p') not in obtener_slots_psicologo_para_dia(
                 psicologo, fecha_obj, tipo_sesion_str, modalidad_str, paciente=usuario):
@@ -2615,6 +2639,7 @@ def subir_comprobante_transferencia_ajax(request):
             codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
         )
 
+        _registrar_tratamiento_cita(cita)
         if es_recepcion:
             from .agenda_recepcion import registrar_cita
             registrar_cita(request, cita)
@@ -2731,7 +2756,7 @@ def reagendar_cita_ajax(request):
         return JsonResponse({'status': 'error', 'message': 'Esta cita no tiene terapeuta asignado.'})
 
     if (_virtual_presencial_restringida(cita.psicologo, cita.modalidad)
-            and not psicologo_atiende_modalidad(cita.psicologo, cita.modalidad, paciente=cita.paciente)):
+            and not psicologo_atiende_modalidad(cita.psicologo, cita.modalidad, paciente=cita.paciente, tipo_sesion=cita.tipo_sesion)):
         return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
 
     nuevo_inicio = timezone.make_aware(datetime.combine(nueva_fecha, nueva_hora))
@@ -4918,6 +4943,9 @@ def admin_disponibilidad_ajax(request):
     except Exception:
         return JsonResponse({'status': 'error', 'message': 'Paciente no encontrado o sin perfil.'}, status=404)
 
+    if modalidad == 'Presencial' and _presencial_bloqueada(paciente, tipo_sesion):
+        return JsonResponse({'status': 'error', 'dias': {}, 'message': MENSAJE_PRESENCIAL_CONTACTA}, status=409)
+
     preferencia = ""
     ultimo_cuestionario = CuestionarioRegistro.objects.filter(
         paciente=paciente, flujo_elegido=tipo_sesion
@@ -4937,18 +4965,18 @@ def admin_disponibilidad_ajax(request):
     _liberar_reservas_vencidas()
     hoy = timezone.localtime(timezone.now()).date()
     fecha_limite = hoy + timedelta(days=90)
-    campo_capacidad = CAPACIDAD_POR_TIPO_SESION.get(tipo_sesion, 'atiende_individual')
 
     # 🔥 MULTISERVICIO: Buscamos si ya tiene psicólogo para esta modalidad en TratamientoPaciente
     psicologo_asignado = _psicologo_asignado_servicio(paciente, tipo_sesion)
 
-    if (_virtual_presencial_restringida(psicologo_asignado, modalidad)
-            and not psicologo_atiende_modalidad(psicologo_asignado, modalidad, paciente=paciente)):
-        return JsonResponse({'status': 'error', 'dias': {}, 'virtual_habilitada': False,
-                             'modalidad_predeterminada': _modalidad_previa(paciente, tipo_sesion),
-                             'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL})
+    bloqueo = _error_compatibilidad_asignado(psicologo_asignado, tipo_sesion, modalidad, paciente)
+    if bloqueo:
+        return JsonResponse({'status': 'error', 'dias': {}, 'message': bloqueo,
+            'psicologo_asignado': psicologo_asignado.usuario.first_name,
+            'modalidad_predeterminada': _modalidad_previa(paciente, tipo_sesion),
+            'virtual_habilitada': not _error_compatibilidad_asignado(psicologo_asignado, tipo_sesion, 'En línea', paciente)})
 
-    if psicologo_asignado and getattr(psicologo_asignado, campo_capacidad, False) and psicologo_atiende_modalidad(psicologo_asignado, modalidad, paciente=paciente):
+    if psicologo_asignado:
         dias_json = obtener_slots_psicologo(psicologo_asignado, hoy, fecha_limite, tipo_sesion=tipo_sesion, modalidad=modalidad, paciente=paciente)
     else:
         dias_json = obtener_slots_globales(hoy, fecha_limite, preferencia, tipo_sesion=tipo_sesion, modalidad=modalidad)
@@ -4957,7 +4985,7 @@ def admin_disponibilidad_ajax(request):
         'status': 'success',
         'dias': dias_json,
         'modalidad_predeterminada': _modalidad_previa(paciente, tipo_sesion),
-        'virtual_habilitada': (psicologo_atiende_modalidad(psicologo_asignado, 'En línea', paciente=paciente)
+        'virtual_habilitada': (psicologo_atiende_modalidad(psicologo_asignado, 'En línea', paciente=paciente, tipo_sesion=tipo_sesion)
                                if psicologo_asignado else True),
         'psicologo_asignado': psicologo_asignado.usuario.first_name if psicologo_asignado else None,
     })
@@ -5025,6 +5053,9 @@ def admin_guardar_cita_ajax(request, recepcion=False):
 
     campo_capacidad = CAPACIDAD_POR_TIPO_SESION[tipo_sesion_str]
 
+    if modalidad_str == 'Presencial' and _presencial_bloqueada(paciente_user, tipo_sesion_str):
+        return JsonResponse({'status': 'error', 'message': MENSAJE_PRESENCIAL_CONTACTA}, status=409)
+
     try:
         fecha_obj = datetime.strptime(fecha_str, '%Y-%m-%d').date()
         hora_obj = parsear_hora_flexible(hora_str)
@@ -5032,17 +5063,9 @@ def admin_guardar_cita_ajax(request, recepcion=False):
         # 🔥 MULTISERVICIO: Buscamos psicólogo asignado a este servicio específico
         psicologo = _psicologo_asignado_servicio(paciente_user, tipo_sesion_str)
 
-        if psicologo and not getattr(psicologo, campo_capacidad, False):
-            psicologo = None
-
-        # 🏢 Compatibilidad de modalidad del psicólogo asignado (reglas
-        # idénticas a las del agendamiento del paciente): en presencial solo
-        # psicólogos Presencial o Mixto. Si no es compatible, reasignamos
-        # desde el pool habilitado para esa modalidad.
-        if psicologo and not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=paciente_user):
-            if _virtual_presencial_restringida(psicologo, modalidad_str):
-                return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
-            psicologo = None
+        bloqueo = _error_compatibilidad_asignado(psicologo, tipo_sesion_str, modalidad_str, paciente_user)
+        if bloqueo:
+            return JsonResponse({'status': 'error', 'message': bloqueo}, status=409)
 
         # Asignación automática (misma lógica que guardar_cita_ajax)
         if psicologo and hora_obj.strftime('%I:%M %p') not in obtener_slots_psicologo_para_dia(
@@ -5098,17 +5121,6 @@ def admin_guardar_cita_ajax(request, recepcion=False):
             if not psicologo:
                 psicologo = psicologos_libres.order_by('carga_historica', '?').first()
 
-            # Guardamos en TratamientoPaciente específico
-            TratamientoPaciente.objects.update_or_create(
-                paciente=paciente_user,
-                tipo_servicio=tipo_sesion_str,
-                defaults={'psicologo_asignado': psicologo, 'activo': True}
-            )
-
-            if not perfil.psicologo_asignado:
-                perfil.psicologo_asignado = psicologo
-                perfil.save(update_fields=['psicologo_asignado'])
-
             if Cita.objects.filter(psicologo=psicologo, fecha=fecha_obj, hora=hora_obj, estado='Confirmada').exists():
                 return JsonResponse({'status': 'error', 'message': 'Ese horario acaba de ser ocupado. Elige otro.'})
         else:
@@ -5117,7 +5129,7 @@ def admin_guardar_cita_ajax(request, recepcion=False):
 
         # Google Meet (misma función que ya usa todo el sistema)
         psicologo = PerfilPsicologo.objects.select_for_update().get(pk=psicologo.pk)
-        if not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=paciente_user):
+        if not psicologo_atiende_modalidad(psicologo, modalidad_str, paciente=paciente_user, tipo_sesion=tipo_sesion_str):
             return JsonResponse({'status': 'error', 'message': MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL}, status=409)
         if hora_obj.strftime('%I:%M %p') not in obtener_slots_psicologo_para_dia(
                 psicologo, fecha_obj, tipo_sesion_str, modalidad_str, paciente=paciente_user):
@@ -5159,6 +5171,7 @@ def admin_guardar_cita_ajax(request, recepcion=False):
             es_tectum=es_tectum_cita,
             codigo_pase=_generar_codigo_pase() if modalidad_str == 'Presencial' else None,
         )
+        _registrar_tratamiento_cita(cita)
         if recepcion:
             from .agenda_recepcion import registrar_cita
             registrar_cita(request, cita)
@@ -6939,7 +6952,22 @@ def _obtener_logo_base64(tectum=False):
     return ""
 
 
-def _construir_datos_checkin_paciente(paciente, cita=None):
+def _historial_ipp_checkin(registros, paciente, cita, respuesta):
+    registros = registros.filter(paciente=paciente)
+    if cita:
+        registros = registros.filter(cita__tipo_sesion=cita.tipo_sesion,
+            cita__es_tectum=cita.es_tectum, cita__es_beneficios=cita.es_beneficios,
+            cita__estado__in=('Confirmada', 'Completada')).exclude(cita__registro_llegada='No Vino').exclude(
+            **{respuesta: {}})
+        if not registros.filter(cita=cita).exists():
+            return []
+        return list(registros.filter(Q(cita=cita) | Q(cita__fecha__lt=cita.fecha) |
+            Q(cita__fecha=cita.fecha, cita__hora__lt=cita.hora)).order_by(
+            '-cita__fecha', '-cita__hora', '-fecha_respuesta')[:3])
+    return list(registros.order_by('-fecha_respuesta')[:3])
+
+
+def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False):
     """
     Construye el diccionario de datos del Reporte de Check-In (versión paciente).
     """
@@ -6993,7 +7021,9 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
     mood_valor = valores_mood.get(ultima_cita.estado_animo, 5) if ultima_cita else 5
 
     # Priorizamos el nuevo modelo EvaluacionSesionPaciente si existe
-    evals = list(EvaluacionSesionPaciente.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
+    cita_ipp = cita if datos_gemini is not None else None
+    evals = [] if ipp_no_registrado else _historial_ipp_checkin(
+        EvaluacionSesionPaciente.objects.all(), paciente, cita_ipp, 'respuestas_ipp')
     evals.reverse()
 
     evolucion = []
@@ -7017,7 +7047,8 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
                 dims[categoria] = round((sum(puntos_lista) / len(puntos_lista)) / 5 * 100)
     else:
         # Fallback a histórico anterior
-        respuestas_ipp = list(RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
+        respuestas_ipp = [] if ipp_no_registrado else _historial_ipp_checkin(
+            RespuestaFormularioOrganica.objects.all(), paciente, cita_ipp, 'respuestas')
         respuestas_ipp.reverse()
         for i, r in enumerate(respuestas_ipp):
             valor = indice_ipp_nuevo(r)
@@ -7093,7 +7124,7 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
         "{\"objetivo_tarea\": \"...\", \"recomendaciones\": \"...\"}"
     )
 
-    groq_api_key = os.environ.get("GROQ_API_KEY")
+    groq_api_key = os.environ.get("GROQ_API_KEY") if datos_gemini is None else None
     if groq_api_key:
         try:
             client = Groq(api_key=groq_api_key, timeout=45, max_retries=0)
@@ -7117,7 +7148,12 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
         objetivo_tarea = _ajustar_texto_a_longitud_exacta(objetivo_tarea_fallback, 765)
         recomendaciones = _ajustar_texto_a_longitud_exacta(recomendaciones_fallback, 765)
 
+    if datos_gemini is not None:
+        objetivo_tarea = datos_gemini['objetivo_tarea'] or 'Sin información registrada para este apartado.'
+        recomendaciones = datos_gemini['recomendaciones'] or 'Sin información registrada para este apartado.'
+
     return {
+        'ipp_no_registrado': ipp_no_registrado,
         'nombre_paciente': nombre_paciente,
         'edad': str(edad) if edad else '',
         'psicologo': nombre_psicologo,
@@ -7138,7 +7174,7 @@ def _construir_datos_checkin_paciente(paciente, cita=None):
     }
 
 
-def _construir_datos_checkin_psicologo(paciente, cita=None):
+def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False):
     perfil_paciente = getattr(paciente, 'perfil', None)
     psicologo_asignado = getattr(perfil_paciente, 'psicologo_asignado', None)
 
@@ -7229,7 +7265,9 @@ def _construir_datos_checkin_psicologo(paciente, cita=None):
     else:
         recomendaciones_fallback = "Mantener el registro de conductas y emociones relevantes a lo largo de la semana para su revisión en la siguiente sesión."
 
-    evals = list(EvaluacionSesionPaciente.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
+    cita_ipp = cita if datos_gemini is not None else None
+    evals = [] if ipp_no_registrado else _historial_ipp_checkin(
+        EvaluacionSesionPaciente.objects.all(), paciente, cita_ipp, 'respuestas_ipp')
     evals.reverse()
 
     evolucion = []
@@ -7252,7 +7290,8 @@ def _construir_datos_checkin_psicologo(paciente, cita=None):
             if puntos_lista:
                 dims[categoria] = round((sum(puntos_lista) / len(puntos_lista)) / 5 * 100)
     else:
-        respuestas_ipp = list(RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('-fecha_respuesta')[:3])
+        respuestas_ipp = [] if ipp_no_registrado else _historial_ipp_checkin(
+            RespuestaFormularioOrganica.objects.all(), paciente, cita_ipp, 'respuestas')
         respuestas_ipp.reverse()
         for i, r in enumerate(respuestas_ipp):
             valor = indice_ipp_nuevo(r)
@@ -7326,7 +7365,7 @@ def _construir_datos_checkin_psicologo(paciente, cita=None):
         "{\"como_llegaste_hope\": \"...\", \"apoyo_ultima_sesion\": \"...\", \"objetivo_tarea\": \"...\", \"recomendaciones\": \"...\"}"
     )
 
-    groq_api_key = os.environ.get("GROQ_API_KEY")
+    groq_api_key = os.environ.get("GROQ_API_KEY") if datos_gemini is None else None
     if groq_api_key:
         try:
             client = Groq(api_key=groq_api_key, timeout=45, max_retries=0)
@@ -7359,7 +7398,14 @@ def _construir_datos_checkin_psicologo(paciente, cita=None):
         objetivo_tarea = _ajustar_texto_a_longitud_exacta(objetivo_tarea_fallback, 780)
         recomendaciones = _ajustar_texto_a_longitud_exacta(recomendaciones_fallback, 780)
 
+    if datos_gemini is not None:
+        como_llegaste_hope = datos_gemini['como_llegaste_hope'] or 'Sin información registrada para este apartado.'
+        apoyo_ultima_sesion = datos_gemini['apoyo_ultima_sesion'] or 'Sin información registrada para este apartado.'
+        objetivo_tarea = datos_gemini['objetivo_tarea'] or 'Sin información registrada para este apartado.'
+        recomendaciones = datos_gemini['recomendaciones'] or 'Sin información registrada para este apartado.'
+
     return {
+        'ipp_no_registrado': ipp_no_registrado,
         'nombre_paciente': nombre_paciente,
         'edad': str(edad) if edad else '',
         'fecha_ultima_sesion': fecha_ultima_sesion,
@@ -7774,8 +7820,10 @@ def _procesar_reporte_de_una_cita(cita_id, log_func=None, forzar=False, solo_gen
     return exito, mensaje
 
 
-def procesar_citas_pendientes_de_reporte(log_func=None):
-    from .orquestador import activo, correr
+def procesar_citas_pendientes_de_reporte(log_func=None, *, solicitud_manual=False):
+    from .orquestador import activo, automatico_disponible, correr
+    if not solicitud_manual and not automatico_disponible():
+        return 0
     if activo():
         return correr()['etapas']
     """
@@ -7881,8 +7929,9 @@ def procesar_citas_pendientes_de_reporte(log_func=None):
 # ------------------------------------------------------------------------
  
 @user_passes_test(es_admin, login_url='/')
+@require_POST
 def procesar_reportes_citas_manual(request):
-    total = procesar_citas_pendientes_de_reporte()
+    total = procesar_citas_pendientes_de_reporte(solicitud_manual=True)
     return JsonResponse({'status': 'success', 'procesadas': total})
 
 

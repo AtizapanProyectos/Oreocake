@@ -260,7 +260,7 @@ def compatible(doctor, servicio, modalidades, genero, paciente=None):
         razones.append('No acepta nuevos pacientes ni nuevas transferencias.')
     if not getattr(doctor, CAPACIDAD_POR_TIPO_SESION[servicio]):
         razones.append('No atiende este servicio.')
-    if any(not psicologo_atiende_modalidad(doctor, m, paciente=paciente) for m in modalidades):
+    if any(not psicologo_atiende_modalidad(doctor, m, paciente=paciente, tipo_sesion=servicio) for m in modalidades):
         razones.append('No atiende todas las modalidades de las citas seleccionadas.')
     diferencia = bool(genero and doctor.genero != genero)
     return razones, diferencia

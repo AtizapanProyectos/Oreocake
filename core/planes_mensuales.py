@@ -94,15 +94,13 @@ def _fechas(datos, recepcion=False):
     return fechas
 
 
-def _reglas_paciente(request, paciente, modalidad):
-    from .views import _tiene_consentimiento, MENSAJE_PRESENCIAL_CONTACTA
+def _reglas_paciente(request, paciente, modalidad, servicio):
+    from .views import _presencial_bloqueada, _tiene_consentimiento, MENSAJE_PRESENCIAL_CONTACTA
 
-    if request.user.is_superuser:
-        return
-    if not _tiene_consentimiento(paciente):
-        raise ErrorPlan('Firma el consentimiento informado antes de reservar tu plan.')
-    if modalidad == 'Presencial' and _presencial_requiere_contacto(paciente):
+    if modalidad == 'Presencial' and _presencial_bloqueada(paciente, servicio):
         raise ErrorPlan(MENSAJE_PRESENCIAL_CONTACTA)
+    if not request.user.is_superuser and not _tiene_consentimiento(paciente):
+        raise ErrorPlan('Firma el consentimiento informado antes de reservar tu plan.')
 
 
 def _sesiones_atendidas(paciente):
@@ -112,16 +110,13 @@ def _sesiones_atendidas(paciente):
 
 
 def modalidad_predeterminada(paciente, servicio='individual'):
+    from .views import _presencial_bloqueada
+
+    if _presencial_bloqueada(paciente, servicio):
+        return 'En línea'
     atendidas = _sesiones_atendidas(paciente)
     return (atendidas.filter(tipo_sesion=servicio).values_list('modalidad', flat=True).first()
             or atendidas.values_list('modalidad', flat=True).first() or 'En línea')
-
-
-def _presencial_requiere_contacto(paciente):
-    # Conservar la restricción histórica para quien nunca ha asistido presencial.
-    # Un paciente con historial mixto sí debe poder continuar sus sesiones presenciales.
-    return (Cita.objects.filter(paciente=paciente, modalidad='En línea').exists()
-            and not _sesiones_atendidas(paciente).filter(modalidad='Presencial').exists())
 
 
 def _asignado(paciente, servicio):
@@ -141,7 +136,7 @@ def _terapeutas(paciente, servicio, modalidad):
     if asignado:
         # No sustituir silenciosamente al terapeuta asignado cuando no es compatible
         # o no tiene disponibilidad. La misma regla se usa al reservar las cuatro citas.
-        if not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente):
+        if not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente, tipo_sesion=servicio):
             return doctores.none()
         return doctores.filter(pk=asignado.pk)
     doctores = doctores.filter(esta_activo=True, modalidad_atencion__in=COMPATIBILIDAD_MODALIDAD_PSICOLOGO[modalidad])
@@ -201,8 +196,8 @@ def disponibilidad(request, recepcion=False):
     try:
         paciente = _paciente(request, request.GET)
         servicio, modalidad, integrantes, monto = _configuracion(request.GET)
-        if not request.user.is_superuser and modalidad == 'Presencial' and _presencial_requiere_contacto(paciente):
-            from .views import MENSAJE_PRESENCIAL_CONTACTA
+        from .views import _presencial_bloqueada, MENSAJE_PRESENCIAL_CONTACTA
+        if modalidad == 'Presencial' and _presencial_bloqueada(paciente, servicio):
             raise ErrorPlan(MENSAJE_PRESENCIAL_CONTACTA)
         liberar_planes_vencidos()
         hoy = timezone.localdate()
@@ -232,10 +227,10 @@ def disponibilidad(request, recepcion=False):
         from .views import _virtual_presencial_restringida, psicologo_atiende_modalidad, MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL
         aviso = (MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL
                  if _virtual_presencial_restringida(asignado, modalidad)
-                 and not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente) else '')
+                 and not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente, tipo_sesion=servicio) else '')
         return JsonResponse({
             'aviso': aviso,
-            'virtual_habilitada': psicologo_atiende_modalidad(asignado, 'En línea', paciente=paciente) if asignado else True,
+            'virtual_habilitada': psicologo_atiende_modalidad(asignado, 'En línea', paciente=paciente, tipo_sesion=servicio) if asignado else True,
             'status': 'success', 'terapeutas': doctores, 'monto': str(monto), 'por_sesion': str(monto / 4),
             'hoy': hoy.isoformat(), 'fecha_limite': limite.isoformat(),
             'modalidad_predeterminada': modalidad_predeterminada(paciente, servicio),
@@ -267,7 +262,7 @@ def reservar(request, recepcion=False):
     try:
         paciente = _paciente(request, request.POST)
         servicio, modalidad, integrantes, monto = _configuracion(request.POST)
-        _reglas_paciente(request, paciente, modalidad)
+        _reglas_paciente(request, paciente, modalidad, servicio)
         try:
             clave = UUID(request.POST.get('clave', ''))
         except (ValueError, TypeError, AttributeError):
@@ -299,7 +294,7 @@ def reservar(request, recepcion=False):
             asignado = _asignado(paciente, servicio)
             from .views import _virtual_presencial_restringida, psicologo_atiende_modalidad, MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL
             if (_virtual_presencial_restringida(asignado, modalidad)
-                    and not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente)):
+                    and not psicologo_atiende_modalidad(asignado, modalidad, paciente=paciente, tipo_sesion=servicio)):
                 raise ErrorPlan(MENSAJE_VIRTUAL_SOLO_TRAS_PRESENCIAL, 409)
             candidatos = list(_terapeutas(paciente, servicio, modalidad).values_list('pk', flat=True))
             # El orden de los bloqueos no depende de la carga ni de preferencias:

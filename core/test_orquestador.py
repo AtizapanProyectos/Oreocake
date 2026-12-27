@@ -317,7 +317,10 @@ class OrquestadorTests(TestCase):
         self.assertFalse(motor.SolicitudLoteSesion.objects.exists())
         self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
 
-    def test_selector_persiste_y_automatico_excluye_cita_futura(self):
+    @patch('core.orquestador.automatico_disponible', return_value=True)
+    def test_selector_persiste_y_automatico_excluye_citas_de_2026_y_futuras(self, habilitado):
+        self.cita.fecha = motor.INICIO_AUTOMATICO - timedelta(days=1)
+        self.cita.save(update_fields=['fecha'])
         futura = Cita.objects.create(paciente=self.pac, psicologo=self.doc,
             fecha=timezone.localdate()+timedelta(days=1), hora=time(11))
         self.nota(); self.ipp()
@@ -326,7 +329,7 @@ class OrquestadorTests(TestCase):
         self.assertFalse(motor.modo_automatico())
         self.assertEqual(self.client.post(url, {'modo':'automatico'}).json()['modo'], 'automatico')
         with self.mocks(): motor.correr()
-        self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita).count(), 2)
+        self.assertFalse(TrabajoProceso.objects.filter(cita=self.cita).exists())
         self.assertFalse(TrabajoProceso.objects.filter(cita=futura).exists())
         self.assertEqual(self.client.post(url, {'modo':'manual'}).status_code, 200)
         self.assertFalse(motor.modo_automatico())

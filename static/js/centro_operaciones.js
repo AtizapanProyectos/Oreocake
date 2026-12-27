@@ -12,9 +12,12 @@
    modoActual = modo;
    $('oc-mode').value = modo;
    $('oc-mode').disabled = cambiandoModo || !activo;
-   $('oc-mode-description').textContent = modo === 'automatico'
-     ? 'El maestro busca citas elegibles y prioriza tus solicitudes.'
-     : 'El maestro solo atiende las citas que solicites.';
+   const automaticoDisponible = !$('oc-mode').querySelector('[value="automatico"]').disabled;
+   $('oc-mode-description').textContent = !automaticoDisponible
+     ? 'Envío clínico automático desactivado.'
+     : modo === 'automatico'
+       ? 'El maestro busca citas elegibles y prioriza tus solicitudes.'
+       : 'El maestro solo atiende las citas que solicites.';
  }
  function mostrarEntregas(conteo) {
    const grupos = [

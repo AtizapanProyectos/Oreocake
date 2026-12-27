@@ -564,6 +564,7 @@ function mostrarErrorCita(mensaje) {
          TAB 2: MIS CITAS
          ===================================================================== -->
     <div id="tab-citas" class="tab-content">
+        {% include 'includes/estado_reportes_paciente.html' %}
         {% include 'snippets/otras_citas_confirmadas.html' %}
         {% if cita_proxima %}
             {% if cita_proxima.modalidad == 'Presencial' and cita_proxima.estado == 'Confirmada' %}

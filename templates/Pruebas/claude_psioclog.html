@@ -522,6 +522,9 @@
             <div class="rule"></div>
           </div>
 
+          {% if ipp_no_registrado %}
+          <p>IPP no registrado</p>
+          {% else %}
           <div class="progress-grid">
             <!-- Gauge -->
             <div class="gauge-card">
@@ -598,6 +601,7 @@
               <div class="evol-caption" id="evolCaption"><span>Cada sesión suma: el progreso va construyéndose paso a paso.</span></div>
             </div>
           </div>
+  {% endif %}
         </div>
 
         <div class="divider-dots"><div class="ln"></div><span></span><span></span><span></span><div class="ln"></div></div>
@@ -654,6 +658,7 @@
     </div>
   </div>
 
+{% if not ipp_no_registrado %}
 <script>
   const CIRC = 2 * Math.PI * 58; // 364.4
 
@@ -872,6 +877,7 @@
   updateGauge();
   updateEvol();
 </script>
+{% endif %}
 
 </body>
 </html>

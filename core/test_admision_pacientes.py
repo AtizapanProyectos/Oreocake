@@ -305,3 +305,59 @@ class AdmisionPacientesTests(TestCase):
             respuesta = self.client.post(reverse('plan_mensual_reservar'), self.datos_plan())
         self.assertEqual(respuesta.status_code, 409, respuesta.content)
         self.assertFalse(Cita.objects.exists())
+
+    def test_incompatibilidad_no_ofrece_pool_global_ni_cambia_tratamiento(self):
+        tratamiento = self.asignar()
+        self.perfil.psicologo_asignado = self.doctor
+        self.perfil.save()
+        # Siempre hay otro especialista compatible y libre: el rechazo no se
+        # debe a falta de alternativas, sino a conservar la asignación vigente.
+        for capacidad, modalidad in ((False, 'Mixto'), (True, 'Presencial'), (True, 'En línea')):
+            self.doctor.atiende_individual = capacidad
+            self.doctor.modalidad_atencion = modalidad
+            self.doctor.save()
+            elegida = 'Presencial' if modalidad == 'En línea' else 'En línea'
+            for admin in (False, True):
+                with self.subTest(capacidad=capacidad, modalidad=elegida, admin=admin):
+                    self.client.force_login(self.admin if admin else self.paciente)
+                    ruta = 'admin_disponibilidad_paciente' if admin else 'disponibilidad_por_tipo'
+                    r = self.client.get(reverse(ruta), {'paciente_id': self.paciente.pk, 'modalidad': elegida})
+                    self.assertEqual(r.json()['status'], 'error', r.content)
+                    self.assertEqual(r.json()['dias'], {})
+                    self.assertEqual(r.json()['psicologo_asignado'], 'asignado')
+            for ruta in ('guardar_cita', 'admin_guardar_cita_paciente', 'recepcion_confirmar_cita', 'subir_comprobante_transferencia'):
+                with self.subTest(capacidad=capacidad, modalidad=elegida, ruta=ruta):
+                    self.client.force_login(self.paciente if ruta == 'guardar_cita' else self.admin)
+                    with patch('core.views._leer_y_validar_comprobante', return_value=(None, b'%PDF-prueba', 'pdf')):
+                        r = self.guardar(ruta, paciente_id=self.paciente.pk, modalidad=elegida)
+                    self.assertEqual(r.json()['status'], 'error', r.content)
+                    self.assertFalse(Cita.objects.exists())
+                    tratamiento.refresh_from_db()
+                    self.perfil.refresh_from_db()
+                    self.assertEqual(tratamiento.psicologo_asignado_id, self.doctor.pk)
+                    self.assertEqual(self.perfil.psicologo_asignado_id, self.doctor.pk)
+
+    def test_reserva_pago_con_capacidad_deshabilitada_no_reasigna(self):
+        from django.test import RequestFactory
+        from .views import _guardar_cita_paciente
+
+        tratamiento = self.asignar()
+        self.doctor.atiende_individual = False
+        self.doctor.save()
+        solicitud = RequestFactory().post('/guardar-cita/', self.datos)
+        solicitud.user, solicitud.session = self.paciente, {}
+        r = _guardar_cita_paciente(solicitud, reservar_pago=True)
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertFalse(Cita.objects.exists())
+        tratamiento.refresh_from_db()
+        self.assertEqual(tratamiento.psicologo_asignado_id, self.doctor.pk)
+
+    def test_confirmacion_de_reserva_anterior_no_deshace_traslado(self):
+        from .views import _registrar_tratamiento_cita
+
+        tratamiento = self.asignar(doctor=self.otro)
+        cita = Cita.objects.create(paciente=self.paciente, psicologo=self.doctor,
+                                  fecha=self.fecha, hora=time(10), estado='Pendiente')
+        _registrar_tratamiento_cita(cita)
+        tratamiento.refresh_from_db()
+        self.assertEqual(tratamiento.psicologo_asignado_id, self.otro.pk)

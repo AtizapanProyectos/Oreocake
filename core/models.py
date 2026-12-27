@@ -181,8 +181,8 @@ class EsquemaHorarioPsicologo(models.Model):
                 {
                     'hora_inicio': b.hora_inicio,
                     'hora_fin': b.hora_fin,
-                    'hora_comida_inicio': None,
-                    'hora_comida_fin': None,
+                    'hora_comida_inicio': self.hora_comida_inicio,
+                    'hora_comida_fin': self.hora_comida_fin,
                 }
                 for b in bloques_dia if b.tipo_sesion == tipo_sesion
             ]

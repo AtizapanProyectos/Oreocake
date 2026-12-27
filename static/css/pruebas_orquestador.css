@@ -1,0 +1,13 @@
+.oc-preview {display:grid;gap:12px;margin-bottom:24px;padding:20px 24px;border:1px solid #dce6e2;border-radius:16px;background:#f2f7f4;color:#213c3a;}
+.oc-preview h2 {margin:0 0 4px;font-size:19px;}
+.oc-preview p {margin:3px 0;font-size:13px;}
+#oc-preview-form {display:grid;grid-template-columns:minmax(150px,430px) max-content;gap:6px 12px;align-items:end;}
+#oc-preview-form label {grid-column:1/-1;font-size:12px;font-weight:700;}
+#oc-preview-form select,#oc-preview-form button {min-width:0;border:1px solid #d1ded8;background:white;border-radius:8px;padding:10px;font:inherit;color:inherit;}
+#oc-preview-form button:not(:disabled) {cursor:pointer;}
+#oc-preview-form button:disabled {opacity:.55;}
+#oc-preview-form .oc-preview-opcion {display:flex;align-items:center;gap:6px;margin-top:6px;}
+#oc-preview-form input[type="checkbox"] {width:auto;margin:0;}
+#oc-preview-result:empty {display:none;}
+#oc-preview-result li {font-size:13px;}
+@media (max-width:520px) {#oc-preview-form {grid-template-columns:1fr;}}

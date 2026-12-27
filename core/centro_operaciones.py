@@ -6,18 +6,20 @@ from django.http import JsonResponse
 from django.shortcuts import render, get_object_or_404
 from django.utils import timezone
 from django.urls import reverse
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 from .flujo_clinico import solo_admin, _ipp
 from .models import Cita, TrabajoProceso, EjecucionProceso, ControlOrquestador, LogEnvioReporteIPP, ReporteClinicoPDF
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
+from . import gemini_clinico as gemini
 
 LABELS = {'sin_solicitud': 'Sin solicitud', 'pendiente': 'Solicitud registrada',
           'espera_dependencia': 'En preparación', 'espera_reintento': 'Reintento programado',
           'procesando': 'Ejecuciones en curso', 'completado': 'Completadas',
           'bloqueado': 'Con incidencia', 'revision_manual': 'Requieren intervención'}
-ETIQUETAS = {'meet':'Documentos de Meet', 'lectura':'Lectura de notas', 'ia':'Preparación de bitácora',
-             'escritura':'Registro en expediente', 'ipp':'Validación del IPP',
+ETIQUETAS = {'meet':'Fuente de la sesión', 'lectura':'Material de la sesión', 'ia':'Preparación de bitácora',
+             'escritura':'Registro en expediente', 'ipp':'Disponibilidad del IPP',
              'sintesis_paciente':'Síntesis para paciente', 'sintesis_psicologo':'Síntesis clínica',
              'pdf_paciente':'PDF para paciente', 'pdf_psicologo':'PDF para profesional',
              'correo_paciente':'Entrega al paciente', 'correo_psicologo':'Entrega al profesional'}
@@ -32,6 +34,9 @@ ACCIONES = {
     'entrega_incierta': 'Contrastar con el proveedor SMTP antes de autorizar cualquier reenvío.',
     'historico_ambiguo': 'Verificar entregas históricas; no reenviar sin evidencia.',
     'nota_modificada': 'Revisar cambios clínicos antes de preparar una nueva versión.',
+    'sin_documentos': 'HOPE volverá a buscar las notas y la transcripción en el evento de la cita.',
+    'sin_grabacion': 'Vincular el audio de la cita en Grabaciones de Sesiones.',
+    'gemini_clinico_no_disponible': 'El flujo real espera una integración autorizada para este uso.',
 }
 
 
@@ -101,12 +106,73 @@ def fila(cita):
                    'accion': ACCIONES.get(trabajos[e].error, 'Revisar la integración y el historial de esta etapa.') if e in trabajos and trabajos[e].error else '',
                    'impacto': 'Esta sesión espera; las demás continúan.' if e in trabajos and trabajos[e].error else '',
                    'mensaje': trabajos[e].mensaje if e in trabajos else '',
-                   'proximo': trabajos[e].proximo_intento.isoformat() if e in trabajos and trabajos[e].manual and trabajos[e].habilitado and trabajos[e].estado in ('pendiente','espera_reintento') else None} for e in motor.ETAPAS]}
+                   'proximo': trabajos[e].proximo_intento.isoformat() if e in trabajos and trabajos[e].habilitado
+                   and trabajos[e].estado in ('espera_reintento', 'espera_dependencia') and trabajos[e].intentos else None} for e in motor.ETAPAS]}
 
 
 @solo_admin
 def panel(request):
-    return render(request, 'centro_operaciones.html', {'estados': LABELS, 'etapas': ETIQUETAS, 'activo': motor.activo()})
+    return render(request, 'centro_operaciones.html', {'estados': LABELS, 'etapas': ETIQUETAS,
+                   'activo': motor.activo(), 'gemini_demo_disponible': gemini.demo_configurada(),
+                   'automatico_disponible': motor.automatico_disponible()})
+
+
+@never_cache
+@solo_admin
+@require_GET
+def citas_de_prueba(request):
+    ahora = timezone.localtime()
+    citas = Cita.objects.filter(estado__in=['Confirmada', 'Completada'], psicologo__isnull=False).filter(
+        Q(fecha__lt=ahora.date()) | Q(fecha=ahora.date(), hora__lte=ahora.time()),
+    ).exclude(registro_llegada='No Vino').select_related('paciente', 'psicologo__usuario').order_by('-fecha', '-hora', '-pk')[:30]
+    return JsonResponse({'citas': [
+        {'id': cita.pk, 'fecha': cita.fecha.isoformat(), 'hora': cita.hora.strftime('%H:%M'),
+         'modalidad': cita.modalidad, 'paciente': cita.paciente.get_full_name() or cita.paciente.username,
+         'psicologo': cita.psicologo.usuario.get_full_name()
+         or cita.psicologo.usuario.username} for cita in citas
+    ]})
+
+
+@never_cache
+@solo_admin
+@require_POST
+def simular_cita(request, cita_id):
+    from django.template.loader import render_to_string
+    from . import flujo_clinico as flujo
+
+    cita = get_object_or_404(flujo._base().select_related('grabacion_sesion'), pk=cita_id)
+    if not motor.elegible(cita) or not cita.psicologo_id or motor.inicio(cita) > timezone.now():
+        return JsonResponse({'mensaje': 'Elige una cita reciente que ya haya empezado.'}, status=409)
+    nota = getattr(cita, 'nota_clinica', None)
+    grabacion = getattr(cita, 'grabacion_sesion', None)
+    hay_ipp = bool(flujo._ipp(cita))
+    material = ('Hay una grabación vinculada.' if grabacion else 'Aún no hay una grabación vinculada.') if cita.modalidad == 'Presencial' else (
+        'Hay un evento de Meet vinculado.' if cita.id_evento_google else 'Aún no hay un evento de Meet vinculado.')
+    con_nota = bool(nota and any(gemini.nota_campos(nota).values()))
+    desarrollo = 'En la sesión ficticia se practicó identificar pensamientos ante una situación cotidiana.'
+    ejemplo = gemini.validar({
+        'bitacora': {c: desarrollo if c == 'notas_sesion' and not con_nota else '' for c in gemini.CAMPOS},
+        'paciente': {'objetivo_tarea': 'Anotar una situación y el pensamiento asociado.', 'recomendaciones': ''},
+        'psicologo': {c: desarrollo if c == 'apoyo_ultima_sesion' else '' for c in gemini.CAMPOS_PSICOLOGO},
+    }, con_nota)
+    paso_ia = 'Respuesta de ejemplo validada'
+    if request.POST.get('gemini_demo') == '1':
+        try:
+            ejemplo = gemini.generar_demostracion()
+        except gemini.ErrorGemini as exc:
+            return JsonResponse({'mensaje': exc.mensaje}, status=409 if exc.codigo == 'gemini_configuracion' else 502)
+        paso_ia = 'Respuesta de Gemini validada con un ejercicio universitario ficticio'
+    for tipo, plantilla in (('paciente', 'Pruebas/claude_pascinete.html'),
+                            ('psicologo', 'Pruebas/claude_psioclog.html')):
+        render_to_string(plantilla, {**ejemplo[tipo], 'nombre_paciente': 'Paciente ficticio',
+            'es_exportacion_pdf': True, 'ipp_no_registrado': not hay_ipp})
+    revision = (timezone.localtime(motor.hora_revision(cita)).strftime('%d/%m/%Y %H:%M')
+                if cita.fecha >= motor.INICIO_AUTOMATICO else 'solo por solicitud manual')
+    return JsonResponse({'cita': cita.pk, 'revision': revision,
+        'material': material, 'nota': 'HOPE conservaría la nota y compararía el material.' if con_nota else 'HOPE prepararía los cinco apartados.',
+        'ipp': 'IPP registrado' if hay_ipp else 'IPP no registrado',
+        'pasos': [paso_ia, 'Dos plantillas de reporte renderizadas con datos ficticios',
+                  'Entrega al paciente simulada', 'Entrega al psicólogo simulada']})
 
 
 @solo_admin
@@ -165,6 +231,8 @@ def cambiar_modo(request):
         return JsonResponse({'mensaje': 'Modo inválido.'}, status=400)
     if not motor.activo():
         return JsonResponse({'mensaje': 'El motor está desactivado.'}, status=409)
+    if modo == 'automatico' and not motor.automatico_disponible():
+        return JsonResponse({'mensaje': 'El envío clínico automático está desactivado.'}, status=409)
     ControlOrquestador.objects.update_or_create(clave='modo', defaults={'token': modo})
     return JsonResponse({'modo': modo})
 

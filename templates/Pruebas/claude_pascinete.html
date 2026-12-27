@@ -520,6 +520,9 @@
             <div class="rule"></div>
           </div>
 
+          {% if ipp_no_registrado %}
+          <p>IPP no registrado</p>
+          {% else %}
           <div class="progress-grid">
             <!-- Gauge -->
             <div class="gauge-card">
@@ -634,6 +637,7 @@
               <input type="hidden" id="moodValue" value="{{ mood_valor|default:'5' }}">
             </div>
           </div>
+  {% endif %}
         </div>
 
         <div class="divider-dots"><div class="ln"></div><span></span><span></span><span></span><div class="ln"></div></div>
@@ -709,6 +713,7 @@
     </div>
   </div>
 
+{% if not ipp_no_registrado %}
 <script>
   const CIRC = 2 * Math.PI * 92; // 578.05
 
@@ -959,6 +964,7 @@
   updateEvol();
   selectMood(5);
 </script>
+{% endif %}
 
 </body>
 </html>

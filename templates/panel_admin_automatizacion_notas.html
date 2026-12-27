@@ -1,14 +1,18 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block title %}Flujo clínico · HOPE{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/flujo_clinico.css' %}">{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/flujo_clinico.css' %}">
+<link rel="stylesheet" href="{% static 'css/pruebas_orquestador.css' %}">
+{% endblock %}
 {% block content %}
 <main class="flow-app" id="flow-app" data-batch-url="{% url 'api_lote_automatizacion' %}">
-  <p class="flow-alert" role="status">Estás en el panel anterior. Para abrir el Centro de Orquestación, configura ORQUESTADOR_ACTIVO=1 en el servicio web y aplica el despliegue después de la migración.</p>
+  <p class="flow-alert" role="status">Envío clínico automático desactivado.</p>
   <header class="flow-header">
     <div><a class="flow-back" href="{% url 'panel_admin_ipp_email_monitor' %}">Operación / Reportes y notas</a><h1>Flujo clínico<span class="flow-live">Control manual</span></h1><p>De la sesión al seguimiento. Cada paso, a la vista.</p></div>
     <a class="flow-link" href="{% url 'gestor_envio_reporte_cita' %}">Gestor de reportes <span aria-hidden="true">↗</span></a>
   </header>
+  {% include 'includes/selector_pruebas_orquestador.html' %}
   <section class="flow-summary" aria-label="Resumen del filtro">
     <div><strong>{{ total }}</strong><span>sesiones en este filtro</span></div><div><strong>{{ pendientes }}</strong><span>por completar</span></div><div><strong class="error-ink">{{ errores }}</strong><span>requieren atención</span></div><p><i class="fa-regular fa-clock" aria-hidden="true"></i> Más antiguas primero<br><small>Horario de Ciudad de México</small></p>
   </section>

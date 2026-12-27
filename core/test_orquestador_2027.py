@@ -1,0 +1,229 @@
+from datetime import date, datetime, time, timedelta
+import json
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from django.contrib.auth.models import User
+from django.core import mail
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from . import gemini_clinico as gemini, orquestador as motor
+from .models import (Cita, ControlOrquestador, EsquemaHorarioPsicologo, EstadoFlujoSesion,
+                     GrabacionSesion, HistorialClinico, HorarioPersonalizadoDia, PerfilPsicologo,
+                     ReporteClinicoPDF, TrabajoProceso)
+from .views import obtener_slots_psicologo_para_dia, psicologo_atiende_modalidad
+
+
+@override_settings(ORQUESTADOR_ACTIVO=True)
+class Orquestador2027Tests(TestCase):
+    def setUp(self):
+        self.inicio = datetime(2027, 1, 2, 8, tzinfo=ZoneInfo('America/Mexico_City'))
+        self.admin = User.objects.create_superuser('admin')
+        self.paciente = User.objects.create_user('paciente', email='p@example.test')
+        self.doctor = PerfilPsicologo.objects.create(
+            usuario=User.objects.create_user('profesional', email='d@example.test'),
+            cedula_profesional='ficticio-2027', modalidad_atencion='Mixto',
+        )
+        self.cita = Cita.objects.create(paciente=self.paciente, psicologo=self.doctor, fecha=self.inicio.date(),
+                                        hora=time(8), modalidad='Presencial', estado='Completada')
+        self.client.force_login(self.admin)
+
+    def respuesta(self, desarrollo='Nota respaldada por la sesión de prueba.'):
+        return gemini.validar({
+            'bitacora': {c: desarrollo if c == 'notas_sesion' else '' for c in gemini.CAMPOS},
+            'paciente': {'objetivo_tarea': 'Anotar la situación acordada.', 'recomendaciones': ''},
+            'psicologo': {c: desarrollo for c in gemini.CAMPOS_PSICOLOGO},
+        }, con_nota=not desarrollo)
+
+    @patch('core.orquestador.automatico_disponible', return_value=True)
+    def test_corte_y_revision_a_las_diez_y_media(self, habilitado):
+        vieja = Cita.objects.create(paciente=self.paciente, fecha=date(2026, 12, 31), hora=time(8))
+        self.assertEqual(motor.hora_revision(self.cita), self.inicio.replace(hour=10, minute=30))
+        self.assertFalse(Cita.objects.filter(motor.citas_automaticas(self.inicio.replace(hour=10, minute=29))).exists())
+        elegibles = Cita.objects.filter(motor.citas_automaticas(self.inicio.replace(hour=10, minute=30)))
+        self.assertEqual(list(elegibles), [self.cita])
+        ControlOrquestador.objects.create(clave='modo', token='automatico')
+        motor.registrar(vieja)
+        with patch('core.orquestador.timezone.now', return_value=self.inicio.replace(hour=10, minute=30)):
+            motor.correr()
+        self.assertFalse(TrabajoProceso.objects.filter(cita=vieja, intentos__gt=0).exists())
+
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    @patch('core.flujo_clinico._leer_meet')
+    def test_presencial_con_nota_y_sin_ipp_envia_dos_sin_duplicar(self, meet, logo, pdf):
+        nota = HistorialClinico.objects.create(cita=self.cita, paciente=self.paciente,
+            psicologo=self.doctor, notas_sesion='Nota original del profesional.')
+        GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor,
+                                        transcripcion='Transcripción ficticia de una sesión presencial.')
+        with patch('core.orquestador.timezone.now', return_value=self.inicio.replace(hour=10, minute=30)), \
+                patch('core.gemini_clinico.generar', return_value=self.respuesta('')) as ia:
+            motor.solicitar(self.cita, self.admin)
+            motor.correr()
+            motor.correr()
+        meet.assert_not_called()
+        ia.assert_called_once()
+        nota.refresh_from_db()
+        self.assertEqual(nota.notas_sesion, 'Nota original del profesional.')
+        self.assertEqual(EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['gemini']['estado'],
+                         'Revisado por IA, sin aportes nuevos')
+        self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(pdf.call_count, 2)
+        for llamada in pdf.call_args_list:
+            self.assertIn('IPP no registrado', llamada.args[0])
+            self.assertNotIn('id="ippValue"', llamada.args[0])
+        for reporte in ReporteClinicoPDF.objects.filter(cita=self.cita):
+            self.assertIsNone(reporte.datos_ia_snapshot['ipp_valor'])
+
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    @patch('core.flujo_clinico._leer_documentos', return_value='Contenido ficticio de Meet.')
+    @patch('core.orquestador.automatico_disponible', return_value=True)
+    def test_citas_simultaneas_esperan_sus_documentos_por_separado(self, habilitado, documentos, logo, pdf):
+        self.cita.modalidad, self.cita.id_evento_google = 'En línea', 'evento-a'
+        self.cita.save(update_fields=('modalidad', 'id_evento_google'))
+        otra = Cita.objects.create(
+            fecha=self.cita.fecha, hora=self.cita.hora, modalidad='En línea', id_evento_google='evento-b',
+            paciente=User.objects.create_user('otra-persona', email='p2@example.test'),
+            psicologo=PerfilPsicologo.objects.create(usuario=User.objects.create_user('otro-doctor', email='d2@example.test'),
+                                                    cedula_profesional='ficticio-2'),
+        )
+        notas = {'title': 'Notas de Gemini', 'fileUrl': 'https://docs.google.com/document/d/notas/edit'}
+        transcripcion = {'title': 'Transcripción', 'fileUrl': 'https://docs.google.com/document/d/texto/edit'}
+        momento = motor.hora_revision(self.cita)
+        ControlOrquestador.objects.create(clave='modo', token='automatico')
+        with patch('core.orquestador.timezone.now', return_value=momento), \
+                patch('core.flujo_clinico._leer_meet',
+                      side_effect=lambda cita: [notas, transcripcion] if cita.pk == self.cita.pk else [notas]), \
+                patch('core.gemini_clinico.generar', return_value=self.respuesta()) as ia:
+            motor.correr()
+        ia.assert_called_once()
+        self.assertEqual(documentos.call_count, 2)
+        self.assertTrue(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).exists())
+        self.assertFalse(ReporteClinicoPDF.objects.filter(cita=otra).exists())
+        trabajo = TrabajoProceso.objects.get(cita=otra, etapa='meet')
+        self.assertEqual(trabajo.error, 'sin_documentos')
+        self.assertGreater(trabajo.proximo_intento, momento)
+
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    def test_nota_del_psicologo_guardada_durante_la_consulta_de_gemini(self, logo, pdf):
+        GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor,
+                                       transcripcion='Transcripción ficticia.')
+        momento = motor.hora_revision(self.cita)
+
+        def redactar(cita, texto, nota):
+            self.assertIsNone(nota)
+            HistorialClinico.objects.create(cita=cita, paciente=cita.paciente, psicologo=cita.psicologo,
+                                           notas_sesion='Texto escrito por el psicólogo.')
+            return self.respuesta()
+
+        with patch('core.orquestador.timezone.now', return_value=momento), \
+                patch('core.gemini_clinico.generar', side_effect=redactar):
+            motor.solicitar(self.cita, self.admin)
+            motor.correr()
+        self.assertFalse(ReporteClinicoPDF.objects.exists())
+        self.assertEqual(TrabajoProceso.objects.get(cita=self.cita, etapa='escritura').error, 'nota_actualizada')
+        with patch('core.orquestador.timezone.now', return_value=momento + timedelta(minutes=2)), \
+                patch('core.gemini_clinico.generar', return_value=self.respuesta('Complemento con evidencia.')) as ia:
+            motor.correr()
+        self.assertEqual(ia.call_args.args[2].notas_sesion, 'Texto escrito por el psicólogo.')
+        nota = HistorialClinico.objects.get(cita=self.cita)
+        self.assertEqual(nota.notas_sesion, 'Texto escrito por el psicólogo.')
+        revision = EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['gemini']
+        self.assertEqual(revision['complemento']['notas_sesion'], 'Complemento con evidencia.')
+        self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
+
+    def test_lista_reciente_y_simulacion_sin_escrituras(self):
+        url = reverse('orquestacion_citas_prueba')
+        simular = reverse('orquestacion_simular_cita', args=[self.cita.pk])
+        panel = self.client.get(reverse('panel_admin_automatizacion_notas'))
+        self.assertContains(panel, 'Fase de pruebas')
+        self.assertContains(panel, url)
+        with patch('core.centro_operaciones.timezone.now', return_value=self.inicio + timedelta(days=1)), \
+                patch('core.gemini_clinico._llamar') as externo:
+            self.assertEqual(self.client.get(url).json()['citas'][0]['id'], self.cita.pk)
+            self.assertEqual(self.client.get(simular).status_code, 405)
+            resultado = self.client.post(simular)
+        self.assertEqual(resultado.status_code, 200)
+        self.assertEqual(resultado.json()['ipp'], 'IPP no registrado')
+        externo.assert_not_called()
+        self.assertFalse(TrabajoProceso.objects.exists())
+        self.assertFalse(EstadoFlujoSesion.objects.exists())
+        self.assertFalse(ReporteClinicoPDF.objects.exists())
+        self.client.force_login(self.paciente)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_selector_sigue_visible_con_el_maestro_apagado(self):
+        with self.settings(ORQUESTADOR_ACTIVO=False):
+            panel = self.client.get(reverse('panel_admin_automatizacion_notas'))
+        self.assertContains(panel, 'Envío clínico automático desactivado.')
+        self.assertContains(panel, 'Fase de pruebas')
+        self.assertContains(panel, reverse('orquestacion_citas_prueba'))
+        self.assertContains(panel, 'js/pruebas_orquestador.js')
+
+    def test_no_procesa_trabajos_automaticos_aunque_el_modo_haya_quedado_guardado(self):
+        from .views import procesar_citas_pendientes_de_reporte
+
+        ControlOrquestador.objects.create(clave='modo', token='automatico')
+        motor.registrar(self.cita)
+        self.assertEqual(self.client.post(reverse('orquestacion_modo'), {'modo': 'automatico'}).status_code, 409)
+        self.assertEqual(self.client.get(reverse('procesar_reportes_citas_manual')).status_code, 405)
+        momento = motor.hora_revision(self.cita) + timedelta(minutes=1)
+        with patch('core.orquestador.timezone.now', return_value=momento), \
+                patch('core.orquestador.ejecutar') as ejecutar:
+            self.assertFalse(motor.modo_automatico())
+            self.assertEqual(motor.correr()['etapas'], 0)
+            self.assertEqual(procesar_citas_pendientes_de_reporte(), 0)
+        ejecutar.assert_not_called()
+        self.assertFalse(TrabajoProceso.objects.filter(cita=self.cita, intentos__gt=0).exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    @patch.dict('os.environ', {'HOPE_GEMINI_API_KEY': 'clave-demo', 'HOPE_GEMINI_MODELO': 'gemini-prueba',
+                               'HOPE_GEMINI_CLINICO_AUTORIZADO': '1'})
+    @patch('core.gemini_clinico.requests.post')
+    def test_la_prueba_gemini_solo_envia_el_ejercicio_fijo(self, enviar):
+        nota = HistorialClinico.objects.create(cita=self.cita, paciente=self.paciente, psicologo=self.doctor,
+                                               notas_sesion='TEXTO_PRIVADO_EXPEDIENTE')
+        GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor,
+                                       transcripcion='TEXTO_PRIVADO_TRANSCRIPCION')
+        enviar.return_value.json.return_value = {'candidates': [{
+            'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(self.respuesta())}]},
+        }]}
+        with patch('core.centro_operaciones.timezone.now', return_value=self.inicio + timedelta(days=1)):
+            respuesta = self.client.post(reverse('orquestacion_simular_cita', args=[self.cita.pk]), {'gemini_demo': '1'})
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+        self.assertIn('ejercicio universitario ficticio', respuesta.json()['pasos'][0])
+        llamada = enviar.call_args.kwargs['json']
+        self.assertEqual(json.loads(llamada['contents'][0]['parts'][0]['text']), gemini.CASO_ACADEMICO)
+        self.assertIn('ejercicio universitario ficticio', llamada['systemInstruction']['parts'][0]['text'])
+        self.assertNotIn('TEXTO_PRIVADO', json.dumps(llamada))
+        nota.refresh_from_db()
+        self.assertEqual(nota.notas_sesion, 'TEXTO_PRIVADO_EXPEDIENTE')
+        self.assertFalse(TrabajoProceso.objects.exists())
+        self.assertFalse(ReporteClinicoPDF.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        enviar.reset_mock()
+        for invocar in (lambda: gemini.generar(self.cita, 'Texto de sesión', nota),
+                        lambda: gemini.transcribir(b'audio')):
+            with self.assertRaises(gemini.ErrorGemini) as error:
+                invocar()
+            self.assertEqual(error.exception.codigo, 'gemini_clinico_no_disponible')
+        enviar.assert_not_called()
+
+    def test_comida_en_bloque_personalizado_y_modalidad_inicial(self):
+        dia = self.inicio.date() + timedelta(days=14)
+        esquema = EsquemaHorarioPsicologo.objects.create(psicologo=self.doctor, fecha_inicio=dia, fecha_fin=dia,
+            hora_inicio=time(13), hora_fin=time(17), hora_comida_inicio=time(14), hora_comida_fin=time(15, 30))
+        HorarioPersonalizadoDia.objects.create(esquema=esquema, dia_semana=dia.weekday(),
+            hora_inicio=time(13, 30), hora_fin=time(17), tipo_sesion='individual')
+        with patch('core.views.timezone.now', return_value=self.inicio + timedelta(days=2)):
+            horas = obtener_slots_psicologo_para_dia(self.doctor, dia, modalidad='Presencial', paciente=self.paciente)
+            self.assertNotIn('01:30 PM', horas)
+            self.assertIn('03:30 PM', horas)
+            Cita.objects.create(paciente=self.paciente, psicologo=self.doctor, fecha=self.cita.fecha-timedelta(days=1),
+                                hora=time(10), modalidad='En línea', estado='Completada')
+            self.assertFalse(psicologo_atiende_modalidad(self.doctor, 'Presencial', self.paciente))
+            self.assertTrue(psicologo_atiende_modalidad(self.doctor, 'Presencial', self.paciente, tipo_sesion='pareja'))

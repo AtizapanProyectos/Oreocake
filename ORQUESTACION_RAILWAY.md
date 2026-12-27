@@ -2,22 +2,61 @@
 
 ## Preparación y límites
 
-El motor permanece desactivado hasta `ORQUESTADOR_ACTIVO=1`. No se ha desplegado,
-no se han aplicado migraciones en Railway ni se han autorizado nuevas credenciales.
-El panel conserva `/panel-admin/automatizacion-notas/`; el indicador usa hora CDMX.
+La **Fase de pruebas** está disponible para administradores en
+`/panel-admin/automatizacion-notas/`, incluso con `ORQUESTADOR_ACTIVO=0`.
+El envío clínico automático está desactivado en esta versión, incluso si el maestro
+atiende solicitudes manuales. El indicador usa hora CDMX.
 `orquestar_procesos` sustituye a los dos comandos anteriores, eliminados del código.
 Retira sus programaciones durante el corte y activa únicamente el cron maestro.
 
 El selector del panel comparte el modo con el servicio cron. En Manual, el modo
-predeterminado, el maestro atiende solicitudes individuales y lotes filtrados. En Automático
-también busca citas elegibles desde dos horas después de su inicio y procesa pendientes
-históricos. Las solicitudes individuales conservan prioridad y no tienen espera por fecha.
-Si ya tienen bitácora válida e IPP, pasan a la preparación del reporte.
-El motor no modifica su estado. Inasistencias presenciales se muestran pero no se procesan.
+predeterminado, el maestro atiende solicitudes individuales y lotes filtrados. Para una
+activación futura, el modo automático buscaría citas a partir del 1 de enero de 2027,
+90 minutos después de su cierre programado.
+Una cita de 8:00 a 9:00 se revisa a partir de las 10:30, en hora de Ciudad de México.
+Las citas de 2026 y anteriores se atienden por solicitud manual con su flujo histórico.
+Las solicitudes individuales conservan prioridad y pueden iniciar antes del corte horario.
+El motor conserva el estado de la cita y excluye inasistencias registradas.
 Una etapa manual ejecuta sus prerrequisitos y deja detenidas las etapas posteriores:
 seleccionar **Flujo completo** permite continuar. Nunca se repite una entrega acreditada.
 Entregas inciertas, notas modificadas y marcas históricas ambiguas necesitan revisión
 operativa; el botón no autoriza un reenvío de un correo incierto.
+
+## Notas y Check-In desde 2027
+
+El flujo clínico automático requiere una integración autorizada para esta actividad.
+Los [términos estándar de Gemini API](https://ai.google.dev/gemini-api/terms) restringen
+su uso en la práctica clínica también en la modalidad de pago. Esta versión bloquea
+la síntesis y la transcripción de material clínico con ese servicio.
+
+- En línea, el orquestador busca las notas de Gemini y la transcripción adjuntas al evento
+  de Calendar de esa cita. Si falta alguno de los documentos, deja la cita en espera y
+  vuelve a buscar. Los archivos se leen con los permisos privados de la cuenta de Google.
+- En presencial, la revisión parte de la transcripción guardada en **Grabaciones de Sesiones**.
+  Cuando solo hay audio, el flujo prepara fragmentos con FFmpeg para un transcriptor autorizado.
+  El maestro necesita acceso al almacén privado compartido donde la web guardó el audio.
+- La nota del profesional se incluye en la revisión si existe y se conserva en el expediente.
+  Los aportes de IA se guardan aparte. Si no hay aportes nuevos, esa revisión queda registrada.
+  El Check-In se genera para paciente y profesional cuando termina la revisión. Si falta el
+  IPP de la cita, el reporte dice **IPP no registrado**.
+
+## Fase de pruebas en el panel
+
+Selecciona una de las 30 citas recientes. La simulación básica está disponible sin
+variables nuevas. El panel muestra las fuentes registradas y prepara ambas plantillas
+con datos ficticios. La simulación no escribe notas ni envía correos.
+
+Para habilitar la opción **Probar Gemini con un ejercicio ficticio**, configura estas
+variables en el servicio web de Railway:
+
+| Variable | Valor |
+|---|---|
+| `HOPE_GEMINI_API_KEY` | Clave del proyecto de Google con facturación activa, guardada como secreto. |
+| `HOPE_GEMINI_MODELO` | Identificador de un modelo Gemini del proyecto con salida JSON estructurada. |
+
+La llamada opcional usa un ejercicio universitario fijo. La cita seleccionada, sus
+identificadores, notas y grabaciones quedan fuera de esa solicitud. La clave solo activa
+esta prueba. El proceso maestro no necesita estas variables.
 
 ## Corte único
 

@@ -1,0 +1,14 @@
+{% if citas_reportes %}
+<section class="brutal-card" aria-label="Estado de tus reportes de sesión">
+    <h3>Mis reportes de sesión</h3>
+    <ul>
+        {% for cita in citas_reportes %}
+        <li>{{ cita.fecha|date:"d/m/Y" }} a las {{ cita.hora|time:"H:i" }} ·
+            {% if cita.pdf_enviado %}Reporte enviado
+            {% elif cita.pdf_registrado %}Reporte generado, envío pendiente
+            {% else %}Reporte en preparación{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}

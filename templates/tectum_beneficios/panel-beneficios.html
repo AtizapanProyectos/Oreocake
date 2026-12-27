@@ -617,6 +617,7 @@ function mostrarErrorCita(mensaje) {
          TAB 2: MIS CITAS
          ===================================================================== -->
     <div id="tab-citas" class="tab-content">
+        {% include 'includes/estado_reportes_paciente.html' %}
         {% if orden_paypal_pendiente %}
         <p>
             Hay un pago pendiente de verificar.

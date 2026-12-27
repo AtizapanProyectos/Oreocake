@@ -511,6 +511,7 @@ class AgendamientoSeguroTests(TestCase):
     def test_recepcion_confirma_efectivo_y_clip_sin_pasarela_y_sin_duplicados(self, notificar):
         from .models import PagoCitaPayPal
 
+        Cita.objects.filter(paciente=self.paciente, estado='Completada').update(modalidad='Presencial')
         self.doctor.modalidad_atencion = 'Mixto'
         self.doctor.save(update_fields=['modalidad_atencion'])
         admin = User.objects.create_superuser('recepcion')

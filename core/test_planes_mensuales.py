@@ -298,7 +298,7 @@ class PlanMensualTests(TestCase):
         self.assertTrue(all(plan.citas.values_list('codigo_pase', flat=True)))
 
     def test_presencial_bloqueado_por_historial_online(self):
-        Cita.objects.create(paciente=self.paciente, psicologo=self.doctor, fecha=self.inicio - timedelta(days=10), hora='10:00', modalidad='En línea')
+        Cita.objects.create(paciente=self.paciente, psicologo=self.doctor, fecha=self.inicio - timedelta(days=10), hora='10:00', modalidad='En línea', estado='Completada')
         self.assertEqual(self.reservar(modalidad='Presencial').status_code, 400)
 
     def test_estado_recupera_plan_pendiente(self):
@@ -363,15 +363,15 @@ class PlanMensualTests(TestCase):
         data = self.client.get(reverse('plan_mensual_estado')).json()
         self.assertEqual(data['modalidad_predeterminada'], 'Presencial')
 
-    def test_historial_mixto_toma_ultima_atendida_e_ignora_futuras(self):
+    def test_historial_mixto_con_inicio_en_linea_no_permite_presencial(self):
         self._historial('En línea', dias=20)
         self._historial('Presencial', dias=5)
         self._historial('En línea', dias=-10, estado='Confirmada')
         self._historial('En línea', dias=1, estado='Cancelada')
         data = self.client.get(reverse('plan_mensual_estado')).json()
-        self.assertEqual(data['modalidad_predeterminada'], 'Presencial')
+        self.assertEqual(data['modalidad_predeterminada'], 'En línea')
         respuesta = self.reservar(modalidad='Presencial')
-        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.status_code, 400)
 
     def test_historial_mixto_ultima_online_predetermina_online(self):
         self._historial('Presencial', dias=20)

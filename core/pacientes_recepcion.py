@@ -179,6 +179,8 @@ def candidatos(request):
     asignados = {estado['perfil']} | {t['psicologo_asignado_id'] for t in estado['tratamientos']} | {c['psicologo_id'] for c in estado['citas']}
     asignados.discard(None)
     servicios = {t['tipo_servicio'] for t in estado['tratamientos']} | {c['servicio'] for c in estado['citas']} or {'individual'}
+    from .views import _primera_atendida
+    p._primeras_atendidas_para_consulta = {s: _primera_atendida(p, s) for s in servicios}
     doctores = list(PerfilPsicologo.objects.select_related('usuario').order_by('usuario__first_name', 'pk'))
     agenda.precargar(doctores, desde, hasta)
     preferencias = {s: agenda.preferencias(p, s) for s in servicios}

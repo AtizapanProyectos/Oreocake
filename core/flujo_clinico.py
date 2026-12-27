@@ -214,6 +214,8 @@ def panel(request):
     if activo():
         from . import centro_operaciones
         return centro_operaciones.panel(request)
+    from .gemini_clinico import demo_configurada
+
     error = ''
     try:
         filas = list(_filas(request.GET))
@@ -237,6 +239,7 @@ def panel(request):
         'total': len(filas), 'errores': sum(f['estado'] == 'error' for f in filas),
         'pendientes': sum(f['estado'] != 'exitoso' for f in filas),
         'querystring': qs.urlencode(), 'error_filtro': error,
+        'gemini_demo_disponible': demo_configurada(),
     })
 
 

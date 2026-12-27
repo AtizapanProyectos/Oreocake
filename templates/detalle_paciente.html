@@ -424,6 +424,21 @@
                     {% if sesion.tiene_historial %}
                     {% with h=sesion.historial %}
                     <div id="tab-bitacora-{{ slug }}" class="tab-panel active">
+                        {% with revision=sesion.cita.flujo_manual.datos_clinicos.gemini %}
+                            {% if revision %}
+                                <p class="session-badge badge-bitacora">{{ revision.estado }}</p>
+                                {% if revision.complemento %}
+                                    <div class="timeline-node node-teal-brand">
+                                        <h4>Complemento generado por IA</h4>
+                                        {% if revision.complemento.como_llega %}<p><strong>Cómo llega</strong><br>{{ revision.complemento.como_llega|linebreaksbr }}</p>{% endif %}
+                                        {% if revision.complemento.notas_sesion %}<p><strong>Notas de la sesión</strong><br>{{ revision.complemento.notas_sesion|linebreaksbr }}</p>{% endif %}
+                                        {% if revision.complemento.aprendizaje_paciente %}<p><strong>Aprendizaje</strong><br>{{ revision.complemento.aprendizaje_paciente|linebreaksbr }}</p>{% endif %}
+                                        {% if revision.complemento.como_se_va %}<p><strong>Cómo se va</strong><br>{{ revision.complemento.como_se_va|linebreaksbr }}</p>{% endif %}
+                                        {% if revision.complemento.recomendaciones %}<p><strong>Recomendaciones</strong><br>{{ revision.complemento.recomendaciones|linebreaksbr }}</p>{% endif %}
+                                    </div>
+                                {% endif %}
+                            {% endif %}
+                        {% endwith %}
                         <button type="button" class="btn-cancel" style="margin-top: 25px; width: 100%; border: 1px dashed #cbd5e1; background: transparent; color: var(--c-orange);" onmouseover="this.style.background='#fffaf0'" onmouseout="this.style.background='transparent'" onclick="editarBitacora({{ h.id }})">
                             <i class="fas fa-edit"></i> Corregir / Editar esta Bitácora
                         </button>
