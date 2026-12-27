@@ -3,10 +3,13 @@ from datetime import date, time, timedelta
 from importlib import import_module
 from unittest.mock import patch
 
+from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import User
-from django.test import Client, TestCase, SimpleTestCase
+from django.test import Client, RequestFactory, TestCase, SimpleTestCase
 from django.urls import reverse
+from django.utils import timezone
 
+from .enlaces_ipp import url_formulario_cita
 from .ipp import (IDS_COMPLETOS, IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, indice_ipp_nuevo)
 from .models import Cita, EvaluacionSesionPaciente, PerfilPsicologo, RespuestaFormularioOrganica, UsuarioPerfil
@@ -67,12 +70,18 @@ class IPPPrimeraSesionTests(TestCase):
                       'promedio_satisfaccion', 'comentarios'):
             self.assertIsNone(getattr(evaluacion, campo))
 
-    def test_en_linea_anonimo_conserva_csrf_y_redireccion_actuales(self):
+    def test_en_linea_con_invitacion_conserva_csrf_y_redireccion(self):
+        self.cita.fecha = timezone.localdate() + timedelta(days=1)
+        self.cita.save(update_fields=['fecha'])
+        enlace = url_formulario_cita(RequestFactory().get('/'), self.cita)
         anonimo = Client(enforce_csrf_checks=True)
         self.assertEqual(anonimo.post(self.url(), self.datos()).status_code, 403)
-        self.assertEqual(anonimo.get(self.url()).status_code, 200)
+        self.assertContains(anonimo.get(enlace), 'Abrir cuestionario')
+        apertura = anonimo.post(enlace, {'accion': 'abrir', 'csrfmiddlewaretoken': anonimo.cookies['csrftoken'].value})
+        self.assertRedirects(apertura, self.url())
         respuesta = anonimo.post(self.url(), self.datos(), HTTP_X_CSRFTOKEN=anonimo.cookies['csrftoken'].value)
         self.assertEqual(respuesta.json()['redirect_url'], self.cita.enlace_meet)
+        self.assertNotIn(SESSION_KEY, anonimo.session)
 
     def test_limites_y_punto_medio_de_ambas_versiones(self):
         for n in (8, 12):

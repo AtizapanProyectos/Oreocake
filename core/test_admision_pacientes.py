@@ -21,7 +21,7 @@ from .views import (
 )
 
 
-@override_settings(STORAGES={
+@override_settings(PAYPAL_CLIENT_ID='prueba', PAYPAL_CLIENT_SECRET='simulado', PAYPAL_MODE='sandbox', STORAGES={
     'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 })
@@ -45,6 +45,8 @@ class AdmisionPacientesTests(TestCase):
         self.addCleanup(patch.stopall)
         patch('core.views.generar_link_meet', return_value=None).start()
         patch('core.views._notificar_cita_paciente').start()
+        patch('core.pagos_paypal.crear_orden', side_effect=lambda pago, **kwargs: f'ORDEN{pago.pk}').start()
+        patch('core.pagos_paypal.capturar_orden', side_effect=lambda pago, **kwargs: f'CAPTURA{pago.pk}').start()
 
     def crear_doctor(self, nombre, abierto):
         doctor = PerfilPsicologo.objects.create(
@@ -63,7 +65,13 @@ class AdmisionPacientesTests(TestCase):
         )
 
     def guardar(self, ruta='guardar_cita', **extra):
-        return self.client.post(reverse(ruta), {**self.datos, **extra})
+        datos = {**self.datos, **extra}
+        if ruta != 'guardar_cita':
+            return self.client.post(reverse(ruta), datos)
+        reserva = self.client.post(reverse('crear_orden_cita_paypal'), datos)
+        if reserva.json().get('status') != 'success':
+            return reserva
+        return self.client.post(reverse('capturar_orden_cita_paypal'), {'orden': reserva.json()['orden']})
 
     def test_nuevo_solo_ve_y_reserva_con_admisiones_abiertas(self):
         self.assertIn('10:00 AM', obtener_slots_globales(self.fecha, self.fecha)[self.fecha.isoformat()])

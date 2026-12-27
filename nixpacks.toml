@@ -3,7 +3,9 @@
 
 [phases.setup]
 nixPkgs = ["chromium", "ffmpeg"]
+aptPkgs = ["...", "tesseract-ocr", "tesseract-ocr-spa"]
 
 [variables]
 CHROME_BIN = "/root/.nix-profile/bin/chromium"
 PUPPETEER_EXECUTABLE_PATH = "/root/.nix-profile/bin/chromium"
+TESSDATA_PREFIX = "/usr/share/tesseract-ocr/5/tessdata"

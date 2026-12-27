@@ -10,9 +10,12 @@ import json
 from datetime import timedelta
 
 from django.contrib.auth.models import User
+from django.contrib.auth.decorators import user_passes_test
 from django.db.models import Avg, Count, Min, Q
 from django.shortcuts import render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_safe
 
 from .models import Cita, EvaluacionSesionPaciente, PerfilPsicologo
 
@@ -74,6 +77,9 @@ def _porcentaje(parte, total):
     return round((parte / total * 100), 1) if total else 0
 
 
+@never_cache
+@user_passes_test(lambda user: user.is_superuser, login_url='/')
+@require_safe
 def reporte_crecimiento_sesiones_view(request):
     """Dashboard ejecutivo con cifras dinámicas derivadas de la BD."""
     hoy = timezone.localdate()

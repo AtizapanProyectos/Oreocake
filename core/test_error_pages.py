@@ -142,7 +142,7 @@ class CitaNoDisponibleTests(TestCase):
 class MultimediaSinDebugTests(SimpleTestCase):
     def test_archivos_publicos_funcionan_y_privados_y_traversal_se_bloquean(self):
         # Resolver la ruta real garantiza que está registrada con DEBUG=False.
-        coincidencia = resolve('/media/publico.txt', urlconf=project_urls)
+        coincidencia = resolve('/media/prensa/publico.txt', urlconf=project_urls)
         self.assertIs(coincidencia.func, project_urls.servir_media)
         ruta_media = next(ruta for ruta in project_urls.urlpatterns
                           if getattr(ruta, 'callback', None) is project_urls.servir_media)
@@ -150,7 +150,8 @@ class MultimediaSinDebugTests(SimpleTestCase):
             raiz = Path(carpeta)
             multimedia = raiz / 'media'
             multimedia.mkdir()
-            (multimedia / 'publico.txt').write_text('Archivo público', encoding='utf-8')
+            (multimedia / 'prensa').mkdir()
+            (multimedia / 'prensa' / 'publico.txt').write_text('Archivo público', encoding='utf-8')
             (raiz / 'fuera.txt').write_text('SECRETO_FUERA', encoding='utf-8')
             privadas = multimedia / 'privadas'
             clinico = privadas / 'notas_clinicas'
@@ -170,7 +171,7 @@ class MultimediaSinDebugTests(SimpleTestCase):
             urls_media.handler404 = error_views.error_404
             with override_settings(ROOT_URLCONF=urls_media, GRABACIONES_ROOT=privadas,
                                    RAILWAY_VOLUME_MOUNT_PATH=None):
-                respuesta = self.client.get('/media/publico.txt')
+                respuesta = self.client.get('/media/prensa/publico.txt')
                 self.assertEqual(respuesta.status_code, 200)
                 try:
                     self.assertEqual(b''.join(respuesta.streaming_content).decode(), 'Archivo público')

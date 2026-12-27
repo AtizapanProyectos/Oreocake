@@ -12,6 +12,10 @@ import urllib.parse
 pyautogui.FAILSAFE = False
 
 API_URL = "https://espaciohope.com/api/citas-hoy/"
+TOKEN_RECORDATORIOS = os.environ.get('HOPE_RECORDATORIOS_TOKEN', '').strip()
+if not TOKEN_RECORDATORIOS:
+    raise SystemExit('Configura HOPE_RECORDATORIOS_TOKEN para consultar la agenda de recordatorios.')
+HEADERS_AGENDA = {'Authorization': f'Bearer {TOKEN_RECORDATORIOS}'}
 MINUTOS_ESPERA_MEET = 10  # Minutos a permanecer dentro de la sesión de Meet antes de cerrar
 URL_CAMUFLAJE = "https://atizapan.gob.mx"
 citas_ya_avisadas = []
@@ -124,7 +128,8 @@ print(f"Edge detectado en: {EDGE_EXE}")
 
 while True:
     try:
-        respuesta = requests.get(API_URL)
+        respuesta = requests.get(API_URL, headers=HEADERS_AGENDA, timeout=5, allow_redirects=False)
+        respuesta.raise_for_status()
         citas = respuesta.json()
         ahora = datetime.now()
 
@@ -137,7 +142,8 @@ while True:
         if ahora.hour >= 22:
             try:
                 respuesta_manana = requests.get(
-                    API_URL, params={'fecha_recordatorios': 'manana'}, timeout=5
+                    API_URL, headers=HEADERS_AGENDA, params={'fecha_recordatorios': 'manana'},
+                    timeout=5, allow_redirects=False,
                 )
                 respuesta_manana.raise_for_status()
                 manana = (ahora.date() + timedelta(days=1)).isoformat()

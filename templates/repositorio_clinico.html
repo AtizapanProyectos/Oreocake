@@ -1300,7 +1300,7 @@ function realizarConsultaClinica(e) {
     body: JSON.stringify({
       consulta: consulta,
       paciente_id: pacienteId,
-      categoria: '{{ categoria_activa }}'
+      categoria: '{{ categoria_activa|escapejs }}'
     })
   })
   .then(res => res.json())
@@ -1312,28 +1312,33 @@ function realizarConsultaClinica(e) {
       cuerpo.innerHTML = data.respuesta;
 
       if (data.documentos && data.documentos.length > 0) {
-        let chipsHtml = '<span style="font-size:12px;font-weight:600;color:#475569;width:100%;margin-bottom:4px;"><i class="fas fa-paperclip"></i> Registros documentales localizados:</span>';
+        const encabezado = document.createElement('span');
+        encabezado.textContent = 'Registros documentales localizados:';
+        listaDocs.append(encabezado);
         data.documentos.forEach(d => {
-          if (d.archivo_url) {
-            chipsHtml += `<a href="${d.archivo_url}" target="_blank" class="repo-doc-chip" title="Ver documento original">
-              <i class="fas fa-file-medical"></i> <b>${d.titulo}</b> (${d.fecha}) - ${d.paciente_nombre}
-            </a>`;
-          } else {
-            chipsHtml += `<span class="repo-doc-chip">
-              <i class="fas fa-notes-medical"></i> <b>${d.titulo}</b> (${d.fecha}) - ${d.paciente_nombre}
-            </span>`;
+          const url = d.archivo_url ? new URL(d.archivo_url, window.location.origin) : null;
+          const enlace = url && url.origin === window.location.origin;
+          const chip = document.createElement(enlace ? 'a' : 'span');
+          chip.className = 'repo-doc-chip';
+          if (enlace) {
+            chip.href = url.href;
+            chip.target = '_blank';
+            chip.rel = 'noopener';
           }
+          const titulo = document.createElement('b');
+          titulo.textContent = d.titulo;
+          chip.append(titulo, ` (${d.fecha}) - ${d.paciente_nombre}`);
+          listaDocs.append(chip);
         });
-        listaDocs.innerHTML = chipsHtml;
       }
     } else {
-      cuerpo.innerHTML = `<div style="color: #DC2626;"><i class="fas fa-exclamation-triangle"></i> ${data.message || 'No fue posible completar la consulta clínica.'}</div>`;
+      cuerpo.textContent = data.message || 'No fue posible completar la consulta clínica.';
     }
   })
-  .catch(err => {
+  .catch(() => {
     btn.disabled = false;
     btnText.innerHTML = 'Consultar';
-    cuerpo.innerHTML = `<div style="color: #DC2626;"><i class="fas fa-exclamation-triangle"></i> Error de conexión: ${err}</div>`;
+    cuerpo.textContent = 'No se pudo completar la consulta. Intenta de nuevo.';
   });
 }
 

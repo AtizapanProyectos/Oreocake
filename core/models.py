@@ -424,6 +424,20 @@ class Cita(models.Model):
 # ==========================================
 # 4. HISTORIAL CLÍNICO
 # ==========================================
+class LimiteAcceso(models.Model):
+    clave = models.CharField(max_length=64, primary_key=True)
+    intentos = models.PositiveSmallIntegerField(default=0)
+    vence = models.DateTimeField(db_index=True)
+
+
+class EnlaceIPP(models.Model):
+    cita = models.OneToOneField(Cita, on_delete=models.CASCADE, related_name='enlace_ipp')
+    identificador = models.UUIDField(default=uuid4, editable=False)
+    version_cita = models.CharField(max_length=80)
+    navegadores = models.JSONField(default=list)
+    reenviado_en = models.DateTimeField(null=True, blank=True)
+
+
 class HistorialClinico(models.Model):
     paciente = models.ForeignKey(User, on_delete=models.CASCADE, related_name='historiales_clinicos')
     psicologo = models.ForeignKey(PerfilPsicologo, on_delete=models.SET_NULL, null=True, related_name='notas_creadas')

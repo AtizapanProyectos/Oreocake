@@ -15,7 +15,7 @@ settings.DATABASES = {'default': {
     'PORT': os.environ.get('HOPE_MYSQL_TEST_PORT', '3307'),
     'NAME': 'hope_orquestador_aislado',
     'USER': os.environ['HOPE_MYSQL_TEST_USER'], 'PASSWORD': os.environ['HOPE_MYSQL_TEST_PASSWORD'],
-    'TEST': {'NAME': 'test_hope_orquestador_aislado'},
+    'TEST': {'NAME': 'test_hope_orquestador_aislado', 'MIGRATE': False},
     'OPTIONS': {'charset': 'utf8mb4'},
 }}
 

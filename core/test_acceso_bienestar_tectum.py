@@ -106,7 +106,7 @@ class AccesoBienestarTectumTests(TestCase):
         for _ in range(15):
             self.assertContains(self.ingresar(password='Incorrecta'), ERROR_CREDENCIALES)
         self.assertEqual(self.ingresar(username=self.staff.username.upper()).status_code, 429)
-        self.assertRedirects(self.ingresar(username=self.staff.email), self.panel, fetch_redirect_response=False)
+        self.assertEqual(self.ingresar(username=self.staff.email).status_code, 429)
 
     def test_descarta_destinos_fuera_del_panel_y_parametros_ajenos(self):
         for destino in ('https://example.test' + self.panel, '//example.test' + self.panel,

@@ -1,7 +1,14 @@
 from core import cuestionario_data
-from core import cuestionario_data
 from requests import request
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe, require_http_methods
+from django.views.decorators.cache import never_cache
+from django.utils.crypto import constant_time_compare
+from . import enlaces_ipp
+from .html_clinico import html_clinico
+from .permisos_clinicos import documentos_visibles, pacientes_asignados
+from .acceso_cuentas import ConfirmarRecuperacion, MENSAJE_LIMITE, admitir_intento, limpiar_intentos_login
+from django.contrib.auth.hashers import make_password
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.csrf import csrf_protect, csrf_exempt, ensure_csrf_cookie
 # pyrefly: ignore [missing-import]
 from django.db.models import Count, Prefetch
@@ -24,6 +31,8 @@ from django.core.paginator import Paginator
 from django.contrib.auth.decorators import user_passes_test
 import json
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 # pyrefly: ignore [missing-import]
 from django.shortcuts import render, redirect, get_object_or_404  
 
@@ -84,7 +93,7 @@ import base64
 import os
 import requests
 
-import fitz          # PyMuPDF  — para leer PDFs
+import pymupdf as fitz
 import docx          # python-docx — para leer .doc/.docx
 from groq import Groq
 
@@ -1208,7 +1217,9 @@ def _limite_excedido(clave, maximo):
     return (cache.get(clave, 0) or 0) >= maximo
 
 
-@csrf_exempt
+@sensitive_post_parameters('login_password', 'password')
+@never_cache
+@csrf_protect
 def login_usuario(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
@@ -1216,25 +1227,20 @@ def login_usuario(request):
     email = (request.POST.get('login_email') or request.POST.get('email') or '').strip()
     password = request.POST.get('login_password') or request.POST.get('password') or ''
 
-    # 🛡️ Freno anti-fuerza-bruta: máx. 15 intentos fallidos por IP cada 15 minutos
-    clave_intentos_login = f'login:intentos:{_ip_cliente(request)}'
-    if _limite_excedido(clave_intentos_login, 15):
+    if not email or not password or len(email) > 254 or len(password) > 4096:
+        return JsonResponse({'status': 'error', 'error_type': 'invalid', 'message': 'Ingresa tu correo y contraseña.'})
+
+    user = User.objects.filter(username__iexact=email).first() or User.objects.filter(email__iexact=email).first()
+    if not admitir_intento(request, email, user):
         return JsonResponse({
             'status': 'error',
             'error_type': 'rate_limit',
-            'message': 'Demasiados intentos de inicio de sesión. Espera unos minutos e inténtalo de nuevo.'
+            'message': MENSAJE_LIMITE,
         }, status=429)
 
-    if not email or not password:
-        return JsonResponse({
-            'status': 'error',
-            'error_type': 'invalid',
-            'message': 'Por favor ingresa tu correo y contraseña.'
-        })
-
-    user = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
+    if user is None:
+        make_password(password)
     if not user or not user.check_password(password):
-        _sumar_intento(clave_intentos_login, 900)
         return JsonResponse({
             'status': 'error',
             'error_type': 'invalid',
@@ -1277,7 +1283,7 @@ def login_usuario(request):
 
     # ✅ Ya validado: ahora sí iniciamos sesión
     login(request, user)
-    cache.delete(clave_intentos_login)
+    limpiar_intentos_login(email, user)
 
     if es_beneficios:
         request.session['convenio_tectum_beneficios'] = True
@@ -1822,16 +1828,10 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
                 'requiere_consentimiento': True,
             }, status=400)
 
-        # Compatibilidad temporal: el panel HOPE captura en el navegador.
-        referencia_paypal = (request.POST.get('paypal_order_id') or '').strip()
-        pago_legacy_hope = (
-            not reservar_pago and convenio == 'hope' and 1 <= len(referencia_paypal) <= 64
-            and referencia_paypal.isascii() and referencia_paypal.isalnum()
-        )
-        if es_tectum_cita == reservar_pago and not (pago_legacy_hope or pago_presencial):
+        if es_tectum_cita == reservar_pago and not pago_presencial:
             return JsonResponse({
                 'status': 'error',
-                'message': 'Actualiza tu panel para continuar con el método de confirmación de tu convenio.',
+                'message': 'Actualiza tu panel para continuar. Si ya pagaste, contacta a soporte antes de volver a pagar.',
             }, status=400)
 
         fecha_str = request.POST.get('fecha')
@@ -2054,7 +2054,7 @@ def _notificar_cita_paciente(cita, request):
     html = render_to_string('correo_cita.html', {
         'nombre': paciente.first_name, 'psicologo_nombre': psicologo.first_name,
         'fecha': cita.fecha.strftime('%d/%m/%Y'), 'hora': cita.hora.strftime('%H:%M'),
-        'link_meet': request.build_absolute_uri(reverse('formulario_previo_meet', args=[cita.pk])) if cita.enlace_meet else '',
+        'link_meet': enlaces_ipp.url_formulario_cita(request, cita) if cita.enlace_meet else '',
         'enlace_pendiente': not cita.enlace_meet, 'es_tectum': es_tectum,
     })
     enviado = send_mail(f'Confirmación de tu sesión en {marca}', strip_tags(html),
@@ -2671,7 +2671,7 @@ def subir_comprobante_transferencia_ajax(request):
                 'psicologo_nombre': psicologo.usuario.first_name,
                 'fecha': fecha_obj.strftime('%d/%m/%Y'),
                 'hora': hora_obj.strftime('%H:%M'),
-                'link_meet': request.build_absolute_uri(reverse('formulario_previo_meet', args=[cita.id])) if link_final else '',
+                'link_meet': enlaces_ipp.url_formulario_cita(request, cita) if link_final else '',
                 'es_tectum': False,
             }
             mensaje_html = render_to_string('correo_cita.html', contexto)
@@ -2977,32 +2977,43 @@ def obtener_expediente_ajax(request):
 # =========================================================================
 # 📝 GUARDAR EXPEDIENTE GLOBAL (Perfil, Alertas, Historia y Alta)
 # =========================================================================
+@require_POST
+@transaction.atomic
 def guardar_expediente_global_ajax(request):
-    if request.method == 'POST' and request.user.is_authenticated:
-        paciente_id = request.POST.get('paciente_id')
-        try:
-            paciente = User.objects.get(id=paciente_id)
-            if not request.user.is_superuser and not puente.vinculado(paciente, puente.ids(request.user)):
-                return JsonResponse({'status': 'error'}, status=403)
-            perfil = paciente.perfil
-            
-            campos = {}
-            for nombre in ('telefono_emergencia', 'focos_rojos', 'historia_clinica',
-                           'recomendaciones_generales', 'notas_alta'):
-                if nombre in request.POST:
-                    atributo = 'recommendaciones_generales' if nombre == 'recomendaciones_generales' else nombre
-                    campos[atributo] = request.POST[nombre]
-            if campos:
-                with transaction.atomic():
-                    for atributo, valor in campos.items():
-                        setattr(perfil, atributo, valor)
-                    perfil.save(update_fields=list(campos))
-                    puente.registrar(request.user, 'expediente', paciente, campos=list(campos))
-            return JsonResponse({'status': 'success', 'message': 'Actualizado con éxito.'})
-        except Exception as e:
-            return JsonResponse({'status': 'error', 'message': str(e)})
-            
-    return JsonResponse({'status': 'error'})
+    psicologo = getattr(request.user, 'perfil_psicologo', None)
+    sin_permiso = {'status': 'error', 'message': 'No tienes permiso para editar este expediente.'}
+    if not request.user.is_authenticated or not (es_admin(request.user) or psicologo):
+        return JsonResponse(sin_permiso, status=403)
+    paciente_id = request.POST.get('paciente_id', '')
+    if not paciente_id.isascii() or not paciente_id.isdecimal() or len(paciente_id) > 19:
+        return JsonResponse({'status': 'error', 'message': 'El paciente no es válido.'}, status=400)
+    paciente = User.objects.select_for_update().filter(pk=paciente_id).first()
+    if paciente is None:
+        return JsonResponse(sin_permiso, status=403)
+    if not es_admin(request.user):
+        equipo = puente.ids(request.user)
+        cobertura = len(equipo) > 1 and puente.vinculado(paciente, equipo[1:])
+        asignado = any(
+            _psicologo_asignado_servicio(paciente, servicio) == psicologo
+            for servicio in CAPACIDAD_POR_TIPO_SESION
+        )
+        if not (asignado or cobertura):
+            return JsonResponse(sin_permiso, status=403)
+    perfil = UsuarioPerfil.objects.filter(usuario=paciente).first()
+    if perfil is None:
+        return JsonResponse({'status': 'error', 'message': 'No hay un expediente para ese paciente.'}, status=404)
+    campos = ('telefono_emergencia', 'focos_rojos', 'historia_clinica', 'notas_alta')
+    cambios = {campo: request.POST[campo] for campo in campos if campo in request.POST}
+    if 'recomendaciones_generales' in request.POST:
+        cambios['recommendaciones_generales'] = request.POST['recomendaciones_generales']
+    if len(cambios.get('telefono_emergencia', '')) > 20:
+        return JsonResponse({'status': 'error', 'message': 'El teléfono de emergencia admite hasta 20 caracteres.'}, status=400)
+    for campo, valor in cambios.items():
+        setattr(perfil, campo, valor)
+    if cambios:
+        perfil.save(update_fields=cambios.keys())
+        puente.registrar(request.user, 'expediente', paciente, campos=list(cambios))
+    return JsonResponse({'status': 'success', 'message': 'Actualizado con éxito.'})
 
 # =========================================================================
 # 📝 GUARDAR BITÁCORA DE SESIÓN (Línea del tiempo)
@@ -3042,7 +3053,6 @@ def guardar_historial_ajax(request):
                 if extension not in extensiones or not 0 < archivo.size <= 10 * 1024 * 1024:
                     return JsonResponse({'status': 'error', 'message': 'Usa un archivo compatible de hasta 10 MB (PDF, DOCX, TXT o imagen para el reporte).'}, status=400)
                 if extension == 'pdf':
-                    import fitz
                     try:
                         with fitz.open(stream=archivo.read(), filetype='pdf') as pdf:
                             if pdf.needs_pass or not 0 < len(pdf) <= 20:
@@ -3235,16 +3245,29 @@ def detalle_paciente(request, paciente_id):
 # 🔥 NUEVA FUNCIÓN AJAX PARA ANALIZAR LA GRÁFICA CON GROQ
 # No olvides agregar esta URL en tu urls.py: path('analizar-grafica-ipp/<int:paciente_id>/', views.analizar_grafica_ipp_ajax, name='analizar_grafica_ipp'),
 # =========================================================================
-@csrf_exempt
+def _alcance_analisis_clinico(request, paciente_id):
+    psicologo = getattr(request.user, 'perfil_psicologo', None)
+    if psicologo is None:
+        return None, None, ()
+    paciente = pacientes_asignados(psicologo).filter(pk=paciente_id).first()
+    if paciente is None:
+        return psicologo, None, ()
+    servicios = tuple(servicio for servicio in CAPACIDAD_POR_TIPO_SESION
+                      if _psicologo_asignado_servicio(paciente, servicio) == psicologo)
+    return psicologo, paciente, servicios
+
+
+@never_cache
+@require_POST
 def analizar_grafica_ipp_ajax(request, paciente_id):
-    if not request.user.is_authenticated or not hasattr(request.user, 'perfil_psicologo'):
-        return JsonResponse({'status': 'error', 'message': 'No autorizado'})
+    _, paciente, servicios = _alcance_analisis_clinico(request, paciente_id)
+    if not servicios:
+        return JsonResponse({'status': 'error', 'message': 'No tienes acceso a este análisis.'}, status=403)
 
     try:
-        paciente = User.objects.get(id=paciente_id)
-        if not puente.vinculado(paciente, puente.ids(request.user)):
-            return JsonResponse({'status': 'error'}, status=403)
-        respuestas = RespuestaFormularioOrganica.objects.filter(paciente=paciente).order_by('fecha_respuesta')
+        respuestas = RespuestaFormularioOrganica.objects.filter(
+            paciente=paciente, cita__tipo_sesion__in=servicios,
+        ).order_by('fecha_respuesta')
 
         if not respuestas.exists():
             return JsonResponse({'status': 'error', 'message': 'Aún no hay suficientes datos para generar una tendencia.'})
@@ -3262,7 +3285,7 @@ def analizar_grafica_ipp_ajax(request, paciente_id):
 
         # Prompt hiper especializado
         prompt = (
-            f"Eres un analista clínico experto. Estoy revisando la gráfica del Índice de Progreso Psicológico (IPP) semanal del paciente {paciente.first_name}.\n"
+            "Eres un analista clínico experto. Revisa la gráfica semanal del Índice de Progreso Psicológico (IPP).\n"
             f"A continuación tienes su historial de puntuaciones (del 0% al 100%, donde más alto significa mayor bienestar):\n\n"
             f"{historial_texto}\n\n"
             "Analiza la curva de estos datos y redacta un reporte de 3 párrafos cortos y directos:\n"
@@ -3282,11 +3305,12 @@ def analizar_grafica_ipp_ajax(request, paciente_id):
             temperature=0.2 # Temperatura baja para que sea clínico y no invente
         )
         
-        analisis_html = response.choices[0].message.content.strip().replace('```html', '').replace('```', '')
+        analisis_html = html_clinico(response.choices[0].message.content)
         return JsonResponse({'status': 'success', 'analisis': analisis_html})
 
-    except Exception as e:
-        return JsonResponse({'status': 'error', 'message': str(e)})
+    except Exception as error:
+        logging.getLogger(__name__).warning('No se pudo generar el análisis IPP (%s)', type(error).__name__)
+        return JsonResponse({'status': 'error', 'message': 'No se pudo generar el análisis. Intenta de nuevo.'}, status=503)
 
 
 def guardar_historial(request):
@@ -3447,6 +3471,13 @@ def obtener_citas_calendario_admin(consulta=None):
 
 
 # ================== API PARA POLLING (estadísticas + citas) ==================
+def es_admin(user):
+    return user.is_superuser
+
+
+@never_cache
+@user_passes_test(es_admin, login_url='/')
+@require_safe
 def api_stats(request):
     hoy = timezone.now().date()
 
@@ -3496,9 +3527,6 @@ def calcular_animo_promedio(perfil_paciente):
 
 
 
-
-def es_admin(user):
-    return user.is_superuser
 
 @user_passes_test(es_admin, login_url='/')
 def panel_admin(request):
@@ -3588,6 +3616,10 @@ def enviar_mood_ajax(request):
     return JsonResponse({'status': 'success'})
 
 
+@sensitive_post_parameters('login_password')
+@never_cache
+@csrf_protect
+@require_http_methods(['GET', 'HEAD', 'POST'])
 def admindoc_login(request):
     """
     Login exclusivo para doctores/admin.
@@ -3609,14 +3641,15 @@ def admindoc_login(request):
         email    = request.POST.get('login_email', '').strip()
         password = request.POST.get('login_password', '')
 
-        if not email or not password:
+        if not email or not password or len(email) > 254 or len(password) > 4096:
             error = 'Por favor ingresa tu correo y contraseña.'
         else:
-            try:
-                user = User.objects.get(username__iexact=email)
-            except User.DoesNotExist:
-                error = 'El correo o la contraseña son incorrectos.'
-            except User.MultipleObjectsReturned:
+            candidatos = list(User.objects.filter(username__iexact=email)[:2])
+            user = candidatos[0] if len(candidatos) == 1 else None
+            if not admitir_intento(request, email, user):
+                return render(request, 'admindoc.html', {'error': MENSAJE_LIMITE}, status=429)
+            if user is None:
+                make_password(password)
                 error = 'El correo o la contraseña son incorrectos.'
             else:
                 if not user.check_password(password):
@@ -3625,6 +3658,7 @@ def admindoc_login(request):
                     error = 'Aún no verificas tu cuenta. Revisa tu bandeja de entrada.'
                 else:
                     login(request, user)
+                    limpiar_intentos_login(email, user)
                     if user.is_superuser:
                         return redirect('/panel-admin/')
                     elif hasattr(user, 'perfil_psicologo'):
@@ -4292,19 +4326,16 @@ def obtener_bitacora(request, historial_id):
         return JsonResponse({'status': 'error', 'message': str(e)})
 
 
-@csrf_exempt
+@never_cache
+@require_POST
 def generar_sintesis_ajax(request, paciente_id):
-    if not request.user.is_authenticated or not hasattr(request.user, 'perfil_psicologo'):
-        return JsonResponse({'status': 'error', 'message': 'No autorizado'})
+    psicologo, paciente, servicios = _alcance_analisis_clinico(request, paciente_id)
+    if not servicios:
+        return JsonResponse({'status': 'error', 'message': 'No tienes acceso a esta síntesis.'}, status=403)
 
     try:
-        paciente = User.objects.get(id=paciente_id)
-        if not puente.vinculado(paciente, puente.ids(request.user)):
-            return JsonResponse({'status': 'error'}, status=403)
-        psicologo = request.user.perfil_psicologo
-
         # 1. Obtener Cuestionario Inicial
-        cuestionario = paciente.cuestionario_inicial
+        cuestionario = paciente.cuestionarios.filter(flujo_elegido__in=servicios).order_by('-fecha_completado', '-pk').first()
         respuestas = cuestionario.respuestas if cuestionario is not None else None
         contexto_inicial = ""
         if isinstance(respuestas, dict) and respuestas:
@@ -4315,7 +4346,10 @@ def generar_sintesis_ajax(request, paciente_id):
             contexto_inicial = f"CUESTIONARIO INICIAL (Contexto):\n{cuestionario_texto}\n\n"
 
         # 2. Obtener TODAS las bitácoras en orden cronológico
-        historiales = HistorialClinico.objects.filter(paciente=paciente, psicologo_id__in=puente.ids(request.user), pendiente_revision_audio=False).order_by('fecha_registro')
+        historiales = HistorialClinico.objects.filter(
+            Q(cita__tipo_sesion__in=servicios) | Q(cita__isnull=True),
+            paciente=paciente, psicologo=psicologo, pendiente_revision_audio=False,
+        ).order_by('fecha_registro')
         bitacoras_texto = ""
         
         for i, h in enumerate(historiales):
@@ -4359,23 +4393,32 @@ def generar_sintesis_ajax(request, paciente_id):
             temperature=0.2 # Temperatura baja para que sea muy analítico y no invente nada
         )
         
-        sintesis_html = response.choices[0].message.content.strip()
-        # Limpieza por si Groq devuelve backticks de markdown a pesar de las instrucciones
-        sintesis_html = sintesis_html.replace('```html', '').replace('```', '')
+        sintesis_html = html_clinico(response.choices[0].message.content)
 
         return JsonResponse({'status': 'success', 'sintesis': sintesis_html})
 
-    except Exception as e:
-        return JsonResponse({'status': 'error', 'message': str(e)})
+    except Exception as error:
+        logging.getLogger(__name__).warning('No se pudo generar la síntesis clínica (%s)', type(error).__name__)
+        return JsonResponse({'status': 'error', 'message': 'No se pudo generar la síntesis. Intenta de nuevo.'}, status=503)
 
 
 
-@csrf_exempt
+@never_cache
+@csrf_protect
+@require_POST
 def solicitar_recuperacion(request):
     if request.method == 'POST':
         email = request.POST.get('email', '').strip()
         try:
-            user = User.objects.get(username__iexact=email) # Recuerda que manejas el email como username
+            validate_email(email)
+        except ValidationError:
+            return JsonResponse({'status': 'success'})
+        user = User.objects.filter(username__iexact=email, is_active=True).exclude(email='').first()
+        if user is None:
+            user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if not admitir_intento(request, email, user, operacion='recuperacion') or user is None or not user.has_usable_password():
+            return JsonResponse({'status': 'success'})
+        try:
             
             # Generamos los tokens de Django
             uid = urlsafe_base64_encode(force_bytes(user.pk))
@@ -4389,6 +4432,9 @@ def solicitar_recuperacion(request):
             # Correo HTML bonito — HOPE Design
             asunto = '🔐 Recupera tu acceso a HOPE'
             nombre = user.first_name or 'amigo/a'
+            from django.utils.html import escape
+            nombre_html = escape(nombre)
+            link_html = escape(link)
 
             html_correo = f"""
 <!DOCTYPE html>
@@ -4404,7 +4450,7 @@ def solicitar_recuperacion(request):
             <span style="font-size:30px;">🔐</span>
           </div>
           <h1 style="margin:0 0 8px;font-size:26px;font-weight:800;color:#1a1035;letter-spacing:-0.5px;">Recupera tu acceso</h1>
-          <p style="margin:0 0 0;font-size:15px;color:#7c6fa0;line-height:1.6;">Hola <strong style="color:#5a3fa3;">{nombre}</strong>, recibimos una solicitud para restablecer la contraseña de tu cuenta en HOPE.</p>
+          <p style="margin:0 0 0;font-size:15px;color:#7c6fa0;line-height:1.6;">Hola <strong style="color:#5a3fa3;">{nombre_html}</strong>, recibimos una solicitud para restablecer la contraseña de tu cuenta en HOPE.</p>
         </td></tr>
         <tr><td style="padding:32px 40px;">
           <table width="100%" style="background:#f8f5ff;border-radius:14px;margin-bottom:28px;" cellpadding="0" cellspacing="0">
@@ -4415,7 +4461,7 @@ def solicitar_recuperacion(request):
           </table>
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr><td align="center" style="padding-bottom:28px;">
-              <a href="{link}" style="display:inline-block;background:#5a3fa3;color:#ffffff !important;text-decoration:none;font-size:16px;font-weight:800;padding:18px 44px;border-radius:14px;letter-spacing:0.5px;text-transform:uppercase;">
+              <a href="{link_html}" style="display:inline-block;background:#5a3fa3;color:#ffffff !important;text-decoration:none;font-size:16px;font-weight:800;padding:18px 44px;border-radius:14px;letter-spacing:0.5px;text-transform:uppercase;">
                 Crear nueva contraseña &rarr;
               </a>
             </td></tr>
@@ -4423,7 +4469,7 @@ def solicitar_recuperacion(request):
           <table width="100%" cellpadding="0" cellspacing="0" style="background:#fafafa;border:1px solid #e9e5f0;border-radius:12px;">
             <tr><td style="padding:14px 16px;">
               <p style="margin:0 0 6px;font-size:11px;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:0.8px;">O copia este enlace:</p>
-              <p style="margin:0;font-size:12px;color:#5a3fa3;word-break:break-all;line-height:1.5;">{link}</p>
+              <p style="margin:0;font-size:12px;color:#5a3fa3;word-break:break-all;line-height:1.5;">{link_html}</p>
             </td></tr>
           </table>
         </td></tr>
@@ -4450,31 +4496,12 @@ def solicitar_recuperacion(request):
             email_msg.send(fail_silently=False)
 
             return JsonResponse({'status': 'success'})
-        except User.DoesNotExist:
-            # Por seguridad, respondemos success aunque no exista, así los atacantes no adivinan correos.
+        except (OSError, ValueError) as error:
+            logging.getLogger(__name__).warning('No se pudo enviar la recuperación de acceso (%s)', type(error).__name__)
             return JsonResponse({'status': 'success'})
     return JsonResponse({'status': 'error', 'message': 'Método no válido'})
 
-def resetear_password_form(request, uidb64, token):
-    try:
-        uid = force_str(urlsafe_base64_decode(uidb64))
-        user = User.objects.get(pk=uid)
-    except (TypeError, ValueError, OverflowError, User.DoesNotExist):
-        user = None
-
-    # Si el token no es válido o ya caducó
-    if user is not None and default_token_generator.check_token(user, token):
-        if request.method == 'POST':
-            nueva_pass = request.POST.get('nueva_password')
-            if nueva_pass:
-                user.set_password(nueva_pass)
-                user.save()
-                messages.success(request, 'Tu contraseña ha sido actualizada. Ya puedes iniciar sesión.')
-                return redirect('inicio') # O a tu landing page de inicio
-            
-        return render(request, 'reset_form.html', {'uid': uidb64, 'token': token})
-    else:
-        return render(request, 'verificacion_resultado.html', {'exito': False, 'mensaje': 'El enlace de recuperación ha expirado o ya fue utilizado.'})
+resetear_password_form = ConfirmarRecuperacion.as_view()
 
 
 
@@ -5157,7 +5184,7 @@ def admin_guardar_cita_ajax(request, recepcion=False):
         # Mismo correo de confirmación que ya usa el flujo normal
         asunto = 'Confirmación de tu sesión en TECTUM' if es_tectum_cita else 'Confirmación de tu sesión en HOPE'
         if link_final:
-            link_correo = request.build_absolute_uri(reverse('formulario_previo_meet', args=[cita.id]))
+            link_correo = enlaces_ipp.url_formulario_cita(request, cita)
         else:
             link_correo = ""
         contexto = {
@@ -5493,7 +5520,13 @@ def _enviar_correo_ipp_async(psicologo_email, paciente_nombre, ipt_actual, ipt_a
         import logging
         logging.getLogger(__name__).error(f"Error enviando correo IPP al doctor: {e}")
 
+@never_cache
+@require_http_methods(['GET', 'HEAD', 'POST'])
 def formulario_previo_meet(request, cita_id, solo_ipp=False):
+    if not solo_ipp and 'acceso' in request.GET:
+        respuesta = enlaces_ipp.abrir_enlace(request, cita_id)
+        respuesta['Referrer-Policy'] = 'no-referrer'
+        return respuesta
 
     if solo_ipp and not request.user.is_authenticated:
         request.session['ipp_compartido_pendiente'] = cita_id
@@ -5504,10 +5537,13 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
     if solo_ipp:
         citas = citas.filter(paciente=request.user)
         estados = Q(estado__in=('Confirmada', 'Completada'))
-    cita = get_object_or_404(
-        citas, estados,
-        id=cita_id,
-    )
+    cita = citas.filter(estados, id=cita_id).first()
+    if cita is None:
+        if not request.user.is_authenticated and request.session.get(enlaces_ipp.NAVEGADOR_SESION):
+            if request.method == 'POST':
+                return JsonResponse({'status': 'error', 'message': 'La cita cambió o ya no está disponible.'}, status=409)
+            return enlaces_ipp.pantalla_sin_enlace(request)
+        raise Http404
     paciente = cita.paciente
     presencial = cita.modalidad == 'Presencial'
     es_doctor_visita = request.user.is_authenticated and (
@@ -5518,6 +5554,11 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
         return redirect('modulo_informativo')
     if request.user.is_authenticated and request.user.id != cita.paciente_id and not es_doctor_visita:
         raise Http404
+    acceso_invitado = not request.user.is_authenticated
+    if acceso_invitado and not enlaces_ipp.navegador_autorizado(request, cita):
+        if request.method == 'POST':
+            return JsonResponse({'status': 'error', 'message': 'Abre de nuevo el enlace personal de tu recordatorio.'}, status=403)
+        return enlaces_ipp.pantalla_sin_enlace(request)
 
     meet_url = '' if presencial or solo_ipp else (cita.enlace_meet or '').strip()
     if meet_url and not meet_url.startswith(('http://', 'https://')):
@@ -5602,7 +5643,7 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
                 bloqueada = Cita.objects.select_for_update().get(id=cita.id)
                 estado_valido = bloqueada.estado == 'Confirmada' or (
                     (presencial or solo_ipp) and bloqueada.estado == 'Completada')
-                if not estado_valido or (solo_ipp and bloqueada.paciente_id != request.user.pk):
+                if not estado_valido or bloqueada.paciente_id != paciente.pk:
                     return JsonResponse({'status': 'error', 'message': 'La cita ya no está disponible.'}, status=409)
                 if ya_respondio():
                     return respuesta_guardada()
@@ -5640,17 +5681,10 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
                     }
                 )
 
-                # Si el usuario no tenía sesión abierta en este navegador/dispositivo,
-                # lo autenticamos en segundo plano para que ya tenga su sesión iniciada en HOPE
-                if not request.user.is_authenticated:
-                    try:
-                        login(request, paciente, backend='django.contrib.auth.backends.ModelBackend')
-                    except Exception as auth_err:
-                        print(f"Aviso auto-login paciente: {auth_err}")
-
         except Exception as error:
             logging.getLogger(__name__).warning('Falló el guardado de IPP para la cita %s (%s)', cita_id, type(error).__name__)
-            return JsonResponse({'status': 'error', 'message': 'No se pudo guardar el IPP. Intenta nuevamente.'}, status=500)
+            return JsonResponse({'status': 'error', 'message': 'Tus respuestas siguen en pantalla. Intenta guardarlas de nuevo.'},
+                                status=503 if acceso_invitado else 500)
 
         ipt_anterior = None
         if respuesta_anterior:
@@ -5974,6 +6008,9 @@ def api_guardar_grabacion_sesion(request, cita_id):
     })
 
 
+@never_cache
+@user_passes_test(es_admin, login_url='/')
+@require_safe
 def citas_hoy_view(request):
     """Vista simple: todas las citas de hoy con el match paciente-psicólogo."""
     hoy = timezone.localdate()
@@ -6017,12 +6054,22 @@ def citas_hoy_view(request):
     })
 
 
+@never_cache
+@require_safe
 def api_citas_hoy(request):
+    token_servicio = os.environ.get('HOPE_RECORDATORIOS_TOKEN', '').strip()
+    cabecera = request.headers.get('Authorization', '')
+    if not es_admin(request.user) and not (
+        token_servicio and constant_time_compare(cabecera, f'Bearer {token_servicio}')
+    ):
+        return JsonResponse({'error': 'Acceso restringido.'}, status=403)
     fecha = timezone.localdate()
     if request.GET.get('fecha_recordatorios') == 'manana':
         fecha += timedelta(days=1)
     # La consulta normal conserva las citas de hoy.
-    citas = Cita.objects.filter(fecha=fecha).exclude(estado='Cancelada').order_by('hora')
+    citas = Cita.objects.filter(fecha=fecha, estado='Confirmada').select_related(
+        'paciente__perfil', 'psicologo__usuario'
+    ).order_by('hora')
     
     lista_json = []
     for cita in citas:
@@ -6039,7 +6086,7 @@ def api_citas_hoy(request):
         nombre_paciente = cita.paciente.first_name or cita.paciente.username
         nombre_doctor = (cita.psicologo.usuario.first_name or cita.psicologo.usuario.username) if (cita.psicologo and cita.psicologo.usuario) else "Sin asignar"
         
-        link_sesion_previa = request.build_absolute_uri(reverse('formulario_previo_meet', args=[cita.id]))
+        link_sesion_previa = enlaces_ipp.url_formulario_cita(request, cita)
 
         lista_json.append({
             "cita_id": cita.id,
@@ -8028,7 +8075,9 @@ def api_ejecutar_envio_reporte(request, cita_id):
     })
 
 
+@never_cache
 @user_passes_test(es_admin, login_url='/')
+@require_safe
 def descargar_reporte_pdf_cita(request, cita_id, tipo):
     if tipo not in ['paciente', 'psicologo']:
         raise Http404("Tipo de reporte no válido")
@@ -8074,6 +8123,9 @@ def descargar_reporte_pdf_cita(request, cita_id, tipo):
     return response
 
 
+@never_cache
+@user_passes_test(es_admin, login_url='/')
+@require_safe
 def exportar_usuarios_reporte_view(request):
     """
     Exporta la base de pacientes en CSV codificado con UTF-8 BOM para Excel.
@@ -8161,6 +8213,9 @@ def exportar_usuarios_reporte_view(request):
     return response
 
 
+@never_cache
+@user_passes_test(es_admin, login_url='/')
+@require_safe
 def api_usuarios_reporte_view(request):
     """
     API JSON para previsualización modal de la base de usuarios en el reporte.
@@ -9540,20 +9595,10 @@ def repositorio_clinico_view(request):
         )
     else:
         # Psicólogo: ÚNICAMENTE sus propios pacientes asignados (citas, tratamientos o perfil)
-        pacientes = User.objects.filter(
-            Q(tratamientos__psicologo_asignado=psicologo) |
-            Q(citas_como_paciente__psicologo=psicologo) |
-            Q(perfil__psicologo_asignado=psicologo)
-        ).distinct().order_by('first_name', 'last_name', 'username')
+        pacientes = pacientes_asignados(psicologo).order_by('first_name', 'last_name', 'username')
 
         # Documentos: sólo de sus pacientes, subidos por él o institucionales
-        documentos_base_qs = DocumentoRepositorioClinico.objects.select_related(
-            'paciente', 'psicologo', 'psicologo__usuario'
-        ).filter(
-            Q(es_institucional=True) |
-            Q(psicologo=psicologo) |
-            Q(paciente__in=pacientes)
-        )
+        documentos_base_qs = documentos_visibles(request.user).select_related('paciente', 'psicologo', 'psicologo__usuario')
 
     # Filtros de usuario
     categoria_sel = request.GET.get('categoria', '').strip()
@@ -9678,11 +9723,7 @@ def _subir_documento_repositorio(request, referencia):
                 paciente = User.objects.get(pk=int(paciente_id))
                 # Restricción: Si es psicólogo, verificar que el paciente le pertenezca
                 if not es_admin and psicologo:
-                    mis_pacientes_ids = User.objects.filter(
-                        Q(tratamientos__psicologo_asignado=psicologo) |
-                        Q(citas_como_paciente__psicologo=psicologo) |
-                        Q(perfil__psicologo_asignado=psicologo)
-                    ).filter(pk=paciente.pk)
+                    mis_pacientes_ids = pacientes_asignados(psicologo).filter(pk=paciente.pk)
 
                     if not mis_pacientes_ids.exists():
                         return JsonResponse({'status': 'error', 'message': 'Solo puedes cargar documentos de tus propios consultantes asignados.'}, status=403)
@@ -9763,6 +9804,7 @@ def _subir_documento_repositorio(request, referencia):
     })
 
 
+@never_cache
 @require_POST
 def consultar_repositorio_groq_ajax(request):
     """
@@ -9781,6 +9823,8 @@ def consultar_repositorio_groq_ajax(request):
     except Exception:
         data = request.POST
 
+    if not isinstance(data, dict) or any(not isinstance(data.get(k, ''), str) for k in ('consulta', 'paciente_id', 'categoria')):
+        return JsonResponse({'status': 'error', 'message': 'La consulta no es válida.'}, status=400)
     consulta = data.get('consulta', '').strip()
     paciente_id = data.get('paciente_id', '').strip()
     categoria_filtro = data.get('categoria', '').strip()
@@ -9793,29 +9837,17 @@ def consultar_repositorio_groq_ajax(request):
         return JsonResponse({'status': 'error', 'message': 'El servicio de procesamiento de consultas no está disponible temporalmente (API Key no configurada).'}, status=503)
 
     # Universo de consulta delimitado por permisos
-    docs_qs = DocumentoRepositorioClinico.objects.select_related('paciente', 'psicologo', 'psicologo__usuario')
-    pacientes_autorizados_qs = None
-
-    if not es_admin and psicologo:
-        pacientes_autorizados_qs = User.objects.filter(
-            Q(tratamientos__psicologo_asignado=psicologo) |
-            Q(citas_como_paciente__psicologo=psicologo) |
-            Q(perfil__psicologo_asignado=psicologo)
-        ).distinct()
-
-        docs_qs = docs_qs.filter(
-            Q(es_institucional=True) |
-            Q(psicologo=psicologo) |
-            Q(paciente__in=pacientes_autorizados_qs)
-        )
+    docs_qs = documentos_visibles(request.user).select_related('paciente', 'psicologo', 'psicologo__usuario')
+    pacientes_autorizados_qs = User.objects.all() if es_admin else pacientes_asignados(psicologo)
 
     paciente_objeto = None
-    if paciente_id and paciente_id.isdigit():
-        if es_admin or (pacientes_autorizados_qs and pacientes_autorizados_qs.filter(pk=int(paciente_id)).exists()):
-            docs_qs = docs_qs.filter(paciente_id=int(paciente_id))
-            paciente_objeto = User.objects.filter(pk=int(paciente_id)).first()
-        else:
-            docs_qs = docs_qs.none()
+    if paciente_id:
+        if not re.fullmatch(r'[0-9]{1,18}', paciente_id):
+            return JsonResponse({'status': 'error', 'message': 'El consultante no es válido.'}, status=400)
+        paciente_objeto = pacientes_autorizados_qs.filter(pk=paciente_id).first()
+        if paciente_objeto is None:
+            return JsonResponse({'status': 'error', 'message': 'No tienes acceso a este consultante.'}, status=403)
+        docs_qs = docs_qs.filter(paciente=paciente_objeto)
 
     if categoria_filtro and categoria_filtro != 'todos':
         docs_qs = docs_qs.filter(categoria=categoria_filtro)
@@ -9841,7 +9873,7 @@ def consultar_repositorio_groq_ajax(request):
     consulta_lower = consulta.lower()
     if 'consentimiento' in consulta_lower or paciente_objeto:
         cons_qs = ConsentimientoInformado.objects.all()
-        if not es_admin and pacientes_autorizados_qs:
+        if not es_admin:
             cons_qs = cons_qs.filter(paciente__in=pacientes_autorizados_qs)
 
         if paciente_objeto:
@@ -9856,7 +9888,7 @@ def consultar_repositorio_groq_ajax(request):
             info_consentimiento += (
                 f"- [Consentimiento Informado Digital] Paciente: {c.paciente.first_name} {c.paciente.last_name} | "
                 f"Firmante: {c.nombre_firmante} | Fecha de firma: {c.fecha_firma.strftime('%d/%m/%Y %H:%M')} | "
-                f"Aceptó telepsicología: {'Sí' if c.acepta_telepsicologia else 'No'} | IP: {c.ip_registro or 'N/A'}\n"
+                f"Aceptó telepsicología: {'Sí' if c.acepta_telepsicologia else 'No'}\n"
             )
 
     # Formatear expediente para Groq
@@ -9924,20 +9956,19 @@ def consultar_repositorio_groq_ajax(request):
             max_tokens=1500,
             temperature=0.1
         )
-        respuesta_html = response.choices[0].message.content.strip()
-        respuesta_html = respuesta_html.replace('```html', '').replace('```', '')
+        respuesta_html = html_clinico(response.choices[0].message.content)
 
         return JsonResponse({
             'status': 'success',
             'respuesta': respuesta_html,
             'documentos': documentos_referenciados
         })
-    except Exception as e:
-        logging.getLogger(__name__).error(f"Error en consulta Groq del repositorio clínico: {e}")
+    except Exception as error:
+        logging.getLogger(__name__).warning('No se pudo consultar el repositorio clínico (%s)', type(error).__name__)
         return JsonResponse({
             'status': 'error',
-            'message': f"Ocurrió un error al procesar la consulta clínica: {str(e)}"
-        }, status=500)
+            'message': 'No se pudo procesar la consulta clínica. Intenta de nuevo.'
+        }, status=503)
 
 
 @require_POST

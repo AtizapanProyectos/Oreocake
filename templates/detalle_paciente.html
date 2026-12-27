@@ -9,7 +9,7 @@
 <script src="{% versioned_static 'js/transcripcion_audio_guardado.js' %}" defer></script>
 <script src="{% versioned_static 'js/analisis_grabacion_clinica.js' %}" defer></script>
 <!-- 🔥 Librería Chart.js para dibujar la gráfica de evolución IPP -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700;900&family=Plus+Jakarta+Sans:wght@300;400;600;800&display=swap');
@@ -1169,7 +1169,12 @@
                 alert("Alertas actualizadas.");
                 document.getElementById('modalEmergencia').style.display = 'none';
                 location.reload();
+            } else {
+                alert(d.message || 'No se pudieron guardar los cambios.');
             }
+        }).catch(() => {
+            btn.innerHTML = originalText;
+            alert('No se pudieron guardar los cambios. Intenta nuevamente.');
         });
     }
 
@@ -1212,7 +1217,9 @@ function generarSintesisMaestra() {
         document.getElementById('sintesisLoader').style.display = 'block';
         document.getElementById('sintesisContent').style.display = 'none';
 
-        fetch(`/generar-sintesis/{{ paciente.id }}/`)
+        fetch("{% url 'generar_sintesis' paciente.id %}", {
+            method: 'POST', headers: {'X-CSRFToken': '{{ csrf_token }}'}
+        })
             .then(r => r.json())
             .then(data => {
                 document.getElementById('sintesisLoader').style.display = 'none';
@@ -1220,7 +1227,7 @@ function generarSintesisMaestra() {
                     document.getElementById('sintesisContent').innerHTML = data.sintesis;
                     document.getElementById('sintesisContent').style.display = 'block';
                 } else {
-                    document.getElementById('sintesisContent').innerHTML = `<div style="text-align: center; color: #ef4444;"><i class="fas fa-exclamation-triangle" style="font-size: 30px; margin-bottom: 10px;"></i><p><b>Error:</b> ${data.message}</p></div>`;
+                    document.getElementById('sintesisContent').textContent = data.message || 'No se pudo generar la síntesis.';
                     document.getElementById('sintesisContent').style.display = 'block';
                 }
             })
@@ -1299,7 +1306,9 @@ function generarSintesisMaestra() {
         document.getElementById('analisisIPPLoader').style.display = 'block';
         document.getElementById('analisisIPPContent').style.display = 'none';
 
-        fetch(`/analizar-grafica-ipp/{{ paciente.id }}/`)
+        fetch("{% url 'analizar_grafica_ipp' paciente.id %}", {
+            method: 'POST', headers: {'X-CSRFToken': '{{ csrf_token }}'}
+        })
             .then(r => r.json())
             .then(data => {
                 document.getElementById('analisisIPPLoader').style.display = 'none';
@@ -1307,7 +1316,7 @@ function generarSintesisMaestra() {
                     document.getElementById('analisisIPPContent').innerHTML = data.analisis;
                     document.getElementById('analisisIPPContent').style.display = 'block';
                 } else {
-                    document.getElementById('analisisIPPContent').innerHTML = `<div style="text-align: center; color: #ef4444;"><i class="fas fa-exclamation-circle" style="font-size: 24px; margin-bottom: 5px;"></i><p><b>Error:</b> ${data.message}</p></div>`;
+                    document.getElementById('analisisIPPContent').textContent = data.message || 'No se pudo generar el análisis.';
                     document.getElementById('analisisIPPContent').style.display = 'block';
                 }
             })

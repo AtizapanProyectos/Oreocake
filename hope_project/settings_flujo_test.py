@@ -30,5 +30,12 @@ MEDIA_ROOT = BASE_DIR / 'scratch' / 'flujo-test-media'
 MEDIA_URL = '/media/'
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+PASSWORD_RESET_TIMEOUT = 15 * 60
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
 # Las migraciones históricas contienen SQL de MySQL. Tests crean tablas desde modelos.
 MIGRATION_MODULES = {'core': None}

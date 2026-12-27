@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import docx
-import fitz
+import pymupdf as fitz
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings

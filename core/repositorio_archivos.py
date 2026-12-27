@@ -56,7 +56,7 @@ def _extraer(datos, extension):
     longitud = 0
     parcial = False
     if extension == '.pdf':
-        import fitz
+        import pymupdf as fitz
         with fitz.open(stream=datos, filetype='pdf') as documento:
             if documento.needs_pass:
                 raise ValueError('PDF protegido')

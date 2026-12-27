@@ -1,12 +1,10 @@
 from functools import wraps
-from hashlib import sha256
 from urllib.parse import parse_qs, urlencode
 
 from django import forms
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.forms import UsernameField
 from django.contrib.auth.hashers import make_password
-from django.core.cache import cache
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -14,6 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
+from .acceso_cuentas import MENSAJE_LIMITE, admitir_intento, limpiar_intentos_login
 
 
 GRUPO_TECTUM = 'tectum_staff'
@@ -23,8 +22,6 @@ RUTA_LOGIN = 'panel_bienestar_tectum_login'
 RUTAS_TECTUM = (RUTA_PANEL, RUTA_LOGIN, 'panel_bienestar_tectum_sentimiento',
                 'panel_bienestar_tectum_logout')
 ERROR_CREDENCIALES = 'El usuario, el correo o la contraseña no son válidos para este acceso.'
-LIMITE_INTENTOS = 15
-VENTANA_INTENTOS = 15 * 60
 
 
 def es_staff_tectum(usuario):
@@ -83,7 +80,7 @@ class FormularioAccesoTectum(forms.Form):
         error_messages={'required': 'Ingresa tu usuario o correo.'},
     )
     password = forms.CharField(
-        label='Contraseña', strip=False,
+        label='Contraseña', strip=False, max_length=4096,
         widget=forms.PasswordInput(attrs={'autocomplete': 'current-password'}),
         error_messages={'required': 'Ingresa tu contraseña.'},
     )
@@ -130,10 +127,10 @@ def panel_bienestar_tectum_login(request):
     estado = 200
     if formulario.is_valid():
         identificador = formulario.cleaned_data['username']
-        huella = sha256(identificador.casefold().encode()).hexdigest()
-        clave = f'tectum-bienestar:login:{huella}'
-        if cache.get(clave, 0) >= LIMITE_INTENTOS:
-            formulario.add_error(None, 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.')
+        usuarios = get_user_model()._default_manager
+        candidato = usuarios.filter(username__iexact=identificador).first() or usuarios.filter(email__iexact=identificador).first()
+        if not admitir_intento(request, identificador, candidato):
+            formulario.add_error(None, MENSAJE_LIMITE)
             estado = 429
         else:
             usuario = _autenticar_staff(request, identificador, formulario.cleaned_data['password'])
@@ -141,14 +138,9 @@ def panel_bienestar_tectum_login(request):
                 request.session.flush()
                 login(request, usuario)
                 request.session[SESION_TECTUM] = usuario.pk
-                cache.delete(clave)
+                limpiar_intentos_login(identificador, usuario)
                 return redirect(destino)
 
-            if not cache.add(clave, 1, VENTANA_INTENTOS):
-                try:
-                    cache.incr(clave)
-                except ValueError:
-                    cache.add(clave, 1, VENTANA_INTENTOS)
             formulario.add_error(None, ERROR_CREDENCIALES)
 
     return render(request, 'tectum/bienestar_login.html', {'form': formulario, 'next': destino}, status=estado)

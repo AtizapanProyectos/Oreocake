@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import fitz
+import pymupdf as fitz
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
-    Cita, EvaluacionSesionPaciente, GrabacionSesion, HistorialClinico, PerfilPsicologo,
+    Cita, ConsentimientoInformado, EvaluacionSesionPaciente, GrabacionSesion, HistorialClinico, PerfilPsicologo,
     RespuestaFormularioOrganica, UsuarioPerfil,
 )
 from .views import FORMULARIO_ORGANICO_PREGUNTAS, _procesar_reporte_de_una_cita_detallado
@@ -149,7 +149,14 @@ class SesionPresencialTests(TestCase):
             consentimiento = Path(volumen) / 'consentimientos' / 'anterior.pdf'
             consentimiento.parent.mkdir()
             consentimiento.write_bytes(b'Consentimiento ficticio')
-            respuesta = servir_media(RequestFactory().get('/media/'), 'consentimientos/anterior.pdf', volumen)
+            ConsentimientoInformado.objects.create(
+                paciente=self.paciente, nombre_firmante='Paciente de prueba',
+                firma_base64='firma', archivo_pdf='consentimientos/anterior.pdf',
+            )
+            self.assertEqual(Client().get('/media/consentimientos/anterior.pdf').status_code, 404)
+            nueva_sesion.force_login(self.paciente)
+            respuesta = nueva_sesion.get('/media/consentimientos/anterior.pdf')
+            self.assertEqual(respuesta.status_code, 200)
             self.assertEqual(b''.join(respuesta.streaming_content), b'Consentimiento ficticio')
             respuesta.close()
 
@@ -470,7 +477,8 @@ class SesionPresencialTests(TestCase):
         groq.return_value.chat.completions.create.assert_not_called()
 
 
-@override_settings(ALLOWED_HOSTS=['testserver'], PAYPAL_CLIENT_ID='prueba', PAYPAL_CLIENT_SECRET='simulado')
+@override_settings(ALLOWED_HOSTS=['testserver'], PAYPAL_CLIENT_ID='prueba',
+                   PAYPAL_CLIENT_SECRET='simulado', PAYPAL_MODE='sandbox')
 class AgendamientoSeguroTests(TestCase):
     def setUp(self):
         from .models import EsquemaHorarioPsicologo

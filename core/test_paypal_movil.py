@@ -45,7 +45,7 @@ class PayPalMovilTests(TestCase):
                 self.assertTemplateUsed(respuesta, 'panel_generico.html')
                 self.assertEqual(respuesta['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups')
 
-    def test_paneles_tectum_conservan_aislamiento_por_ruta_y_dominio(self):
+    def test_paneles_tectum_permiten_ventanas_de_pago_por_ruta_y_dominio(self):
         for usuario, ruta, host, plantilla in (
             (self.paciente, 'panel_beneficios', 'testserver', 'tectum_beneficios/panel-beneficios.html'),
             (self.paciente, 'panel_generico', 'tectumbeneficios.espaciohope.com', 'tectum_beneficios/panel-beneficios.html'),
@@ -58,7 +58,7 @@ class PayPalMovilTests(TestCase):
                 respuesta = cliente.get(reverse(ruta), HTTP_HOST=host)
                 self.assertEqual(respuesta.status_code, 200)
                 self.assertTemplateUsed(respuesta, plantilla)
-                self.assertEqual(respuesta['Cross-Origin-Opener-Policy'], 'same-origin')
+                self.assertEqual(respuesta['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups')
 
     def test_redirecciones_sin_sesion_conservan_aislamiento(self):
         for ruta in ('panel_generico', 'panel_tectum', 'panel_beneficios'):

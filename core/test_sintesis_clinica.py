@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import CuestionarioRegistro, HistorialClinico, PerfilPsicologo
+from .models import CuestionarioRegistro, HistorialClinico, PerfilPsicologo, TratamientoPaciente
 
 
 class SintesisClinicaTests(TestCase):
@@ -14,6 +14,7 @@ class SintesisClinicaTests(TestCase):
         usuario = User.objects.create_user('terapeuta')
         psicologo = PerfilPsicologo.objects.create(usuario=usuario, cedula_profesional='prueba')
         paciente = User.objects.create_user('paciente')
+        TratamientoPaciente.objects.create(paciente=paciente, psicologo_asignado=psicologo, tipo_servicio='individual')
         HistorialClinico.objects.create(
             paciente=paciente, psicologo=psicologo, notas_sesion='Se revisaron hábitos de sueño.',
         )

@@ -140,6 +140,7 @@ class MeetPresencialTests(TestCase):
 
     def test_api_conserva_modalidad_y_enlaces_separados(self):
         self.cita.fecha = timezone.localdate(); self.cita.enlace_meet = self.datos['link']; self.cita.save()
+        self.client.force_login(self.admin)
         datos = self.client.get(reverse('api_citas_hoy')).json()[0]
         self.assertEqual(datos['modalidad'], 'Presencial')
         self.assertEqual(datos['link_meet'], self.datos['link'])

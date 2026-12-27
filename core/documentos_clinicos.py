@@ -4,7 +4,7 @@ import os
 import time
 from io import BytesIO
 
-import fitz
+import pymupdf as fitz
 
 
 class ErrorDocumento(ValueError):

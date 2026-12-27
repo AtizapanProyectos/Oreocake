@@ -11,7 +11,12 @@
       "...",
       "chromium",
       "ffmpeg",
-      "fonts-liberation"
-    ]
+      "fonts-liberation",
+      "tesseract-ocr",
+      "tesseract-ocr-spa"
+    ],
+    "variables": {
+      "TESSDATA_PREFIX": "/usr/share/tesseract-ocr/5/tessdata"
+    }
   }
 }

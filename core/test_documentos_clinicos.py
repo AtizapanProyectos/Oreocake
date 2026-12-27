@@ -4,7 +4,7 @@ from datetime import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import fitz
+import pymupdf as fitz
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
@@ -62,7 +62,7 @@ class DocumentosClinicosTests(TestCase):
         self.assertEqual(len(llamadas), 1)
         self.assertIn('habitos de descanso', llamadas[0].kwargs['messages'][1]['content'])
 
-    @patch('fitz.Page.get_textpage_ocr', side_effect=RuntimeError('OCR no instalado'))
+    @patch('pymupdf.Page.get_textpage_ocr', side_effect=RuntimeError('OCR no instalado'))
     @patch('groq.Groq')
     def test_pdf_escaneado_usa_vision_y_despues_estructura_texto(self, groq, ocr):
         crear = groq.return_value.chat.completions.create
@@ -169,7 +169,7 @@ class DocumentosClinicosTests(TestCase):
         self.assertEqual(historial.notas_sesion, 'Nota anterior')
         self.assertEqual(self.cita.estado, 'Confirmada')
 
-    @patch('fitz.Page.get_textpage_ocr', side_effect=RuntimeError('OCR no instalado'))
+    @patch('pymupdf.Page.get_textpage_ocr', side_effect=RuntimeError('OCR no instalado'))
     @patch('groq.Groq')
     def test_transcripcion_pdf_escaneada_vinculada_se_puede_recuperar(self, groq, ocr):
         groq.return_value.chat.completions.create.return_value = respuesta_ia('Transcripción de prueba vinculada a la sesión.')

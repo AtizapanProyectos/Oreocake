@@ -196,7 +196,7 @@ def convertir_html_a_pdf(html_content):
 
     # Fallback terciario: PyMuPDF (fitz)
     try:
-        import fitz
+        import pymupdf as fitz
         logger.warning("Generando PDF mediante PyMuPDF (precaución: no soporta CSS avanzado).")
         doc = fitz.open('html', html_content.encode('utf-8'))
         return doc.convert_to_pdf()

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Cuestionario previo | HOPE</title>
+</head>
+<body style="font: 1rem/1.5 system-ui, sans-serif; background: #f5f2ff; color: #211a35; margin: 0; padding: 2rem 1rem;">
+    <main style="max-width: 32rem; margin: 8vh auto; padding: 2rem; background: white; border-radius: 1rem;">
+        <h1>Cuestionario previo</h1>
+        <p>{{ mensaje }}</p>
+        {% if abrir or renovar %}
+            <form method="post">
+                {% csrf_token %}
+                <button type="submit" name="accion" value="{% if abrir %}abrir{% else %}renovar{% endif %}" style="padding: .75rem 1rem; border: 0; border-radius: .5rem; background: #523a93; color: white; font: inherit; cursor: pointer;">
+                    {% if abrir %}Abrir cuestionario{% else %}Enviar otro enlace a mi correo{% endif %}
+                </button>
+            </form>
+        {% else %}
+            <a href="{% url 'panel_generico' %}">Ir a mi panel</a>
+        {% endif %}
+    </main>
+</body>
+</html>

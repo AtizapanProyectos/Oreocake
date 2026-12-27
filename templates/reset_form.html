@@ -286,6 +286,7 @@
             <i class="fas fa-lock"></i>
         </div>
 
+        {% if validlink %}
         <h2 class="reset-title">Nueva Contraseña</h2>
         <p class="reset-subtitle">
             Crea una clave segura que recuerdes fácilmente para seguir cuidando de tu bienestar.
@@ -293,13 +294,14 @@
 
         <form method="POST" onsubmit="return validarPasswords()">
             {% csrf_token %}
+            {% if form.errors %}<div role="alert">{{ form.errors }}</div>{% endif %}
 
             <div class="input-group-hope" id="grupo-pass1">
                 <label for="pass1">Nueva contraseña</label>
                 <div class="input-wrap">
                     <i class="fas fa-key input-icon"></i>
-                    <input type="password" id="pass1" name="nueva_password"
-                           placeholder="Mínimo 6 caracteres" required class="input-hope"
+                    <input type="password" id="pass1" name="new_password1" autocomplete="new-password" minlength="8"
+                           placeholder="Mínimo 8 caracteres" required class="input-hope"
                            oninput="evaluarFuerza(this.value)">
                     <button type="button" class="toggle-pass" onclick="toggleVer('pass1', this)" tabindex="-1">
                         <i class="fas fa-eye"></i>
@@ -311,14 +313,14 @@
                     </div>
                     <p class="strength-label" id="strength-label" style="color: #94a3b8;"></p>
                 </div>
-                <p class="input-error-msg" id="err-pass1">Mínimo 6 caracteres, por favor.</p>
+                <p class="input-error-msg" id="err-pass1">Mínimo 8 caracteres, por favor.</p>
             </div>
 
             <div class="input-group-hope" id="grupo-pass2">
                 <label for="pass2">Confirma tu contraseña</label>
                 <div class="input-wrap">
                     <i class="fas fa-shield-alt input-icon"></i>
-                    <input type="password" id="pass2"
+                    <input type="password" id="pass2" name="new_password2" autocomplete="new-password"
                            placeholder="Repite exactamente tu contraseña" required class="input-hope">
                     <button type="button" class="toggle-pass" onclick="toggleVer('pass2', this)" tabindex="-1">
                         <i class="fas fa-eye"></i>
@@ -336,6 +338,11 @@
             <i class="fas fa-shield-alt"></i>
             <span>Tu contraseña se transmite cifrada. Nadie en HOPE puede leerla.</span>
         </div>
+        {% else %}
+        <h2 class="reset-title">Enlace de recuperación vencido</h2>
+        <p class="reset-subtitle">Si el enlace venció o ya lo usaste, solicita otro desde el inicio.</p>
+        <a href="{% url 'inicio' %}">Volver al inicio</a>
+        {% endif %}
 
     </div>
 </div>
@@ -391,7 +398,7 @@
         g1.classList.remove('has-error', 'is-valid');
         g2.classList.remove('has-error', 'is-valid');
 
-        if (p1.length < 6) {
+        if (p1.length < 8) {
             g1.classList.add('has-error');
             ok = false;
         } else {
