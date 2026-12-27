@@ -9,5 +9,15 @@
 #oc-preview-form .oc-preview-opcion {display:flex;align-items:center;gap:6px;margin-top:6px;}
 #oc-preview-form input[type="checkbox"] {width:auto;margin:0;}
 #oc-preview-result:empty {display:none;}
-#oc-preview-result li {font-size:13px;}
+#oc-preview-dialog {position:fixed;inset:0;margin:auto;width:min(42rem,94vw);max-height:88vh;padding:1.4rem;border:1px solid #dce6e2;border-radius:16px;color:#213c3a;background:#fff;overflow:auto;}
+#oc-preview-dialog::backdrop {background:#142b27a6;}
+#oc-preview-dialog header {display:flex;justify-content:space-between;align-items:center;gap:12px;}
+#oc-preview-dialog button {padding:6px 12px;border:1px solid #b5cbc0;border-radius:8px;background:white;color:inherit;cursor:pointer;}
+#oc-preview-progreso {padding:.65rem;background:#edf5f1;border-radius:.5rem;font-weight:700;}
+#oc-preview-etapas {padding-left:1.5rem;}
+#oc-preview-etapas li {padding:.5rem .35rem;border-bottom:1px solid #dce6e2;font-size:.875rem;}
+#oc-preview-etapas .oc-etapa-estado {font-weight:700;color:#375f51;margin-left:.45rem;}
+#oc-preview-etapas li[data-estado="aviso"] .oc-etapa-estado {color:#76521a;}
+#oc-preview-etapas li[data-estado="error"] .oc-etapa-estado {color:#903524;}
+#oc-preview-etapas a {display:inline-block;color:#24634d;font-weight:700;margin-top:.3rem;}
 @media (max-width:520px) {#oc-preview-form {grid-template-columns:1fr;}}

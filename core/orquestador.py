@@ -157,14 +157,19 @@ def _leer_presencial(cita, estado, trabajo, token):
     return progreso['texto']
 
 
-def _documentos_de_sesion(cita):
+def _clasificar_documentos(adjuntos):
     grupos = {'transcripción': [], 'notas de Gemini': []}
-    for adjunto in flujo._leer_meet(cita):
+    for adjunto in adjuntos:
         titulo = unicodedata.normalize('NFKD', adjunto['title'].casefold()).encode('ascii', 'ignore').decode()
         if re.search(r'\b(?:transcripcion|transcript(?:ion)?)\b', titulo):
             grupos['transcripción'].append(adjunto)
         elif re.search(r'\b(?:gemini|notas(?: de la reunion)?|meeting notes)\b', titulo):
             grupos['notas de Gemini'].append(adjunto)
+    return grupos
+
+
+def _documentos_de_sesion(cita):
+    grupos = _clasificar_documentos(flujo._leer_meet(cita))
     faltantes = [tipo for tipo, adjuntos in grupos.items() if not adjuntos]
     if faltantes:
         raise Incidencia('sin_documentos', 'Pendiente en Meet: ' + ' y '.join(faltantes) + '.', 'espera_dependencia')

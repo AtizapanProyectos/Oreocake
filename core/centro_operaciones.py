@@ -1,4 +1,6 @@
 from datetime import date
+import logging
+from uuid import uuid4
 from django.core.paginator import Paginator
 from django.db.models import Avg, Count, Q, Exists, OuterRef, Case, When, IntegerField, Subquery, Prefetch, Value, CharField
 from django.db.models.functions import Coalesce
@@ -12,7 +14,7 @@ from .flujo_clinico import solo_admin, _ipp
 from .models import Cita, TrabajoProceso, EjecucionProceso, ControlOrquestador, LogEnvioReporteIPP, ReporteClinicoPDF
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
-from . import gemini_clinico as gemini
+from . import gemini_clinico as gemini, prueba_orquestador as pruebas
 
 LABELS = {'sin_solicitud': 'Sin solicitud', 'pendiente': 'Solicitud registrada',
           'espera_dependencia': 'En preparación', 'espera_reintento': 'Reintento programado',
@@ -137,42 +139,28 @@ def citas_de_prueba(request):
 @solo_admin
 @require_POST
 def simular_cita(request, cita_id):
-    from django.template.loader import render_to_string
-    from . import flujo_clinico as flujo
-
-    cita = get_object_or_404(flujo._base().select_related('grabacion_sesion'), pk=cita_id)
+    etapa = request.POST.get('paso', 'inicio')
+    if etapa != 'inicio' and etapa not in dict(pruebas.ETAPAS):
+        return JsonResponse({'mensaje': 'Ese paso de prueba no existe.'}, status=400)
+    relaciones = {'fuente': 'grabacion_sesion', 'material': 'grabacion_sesion',
+                  'escritura': 'nota_clinica', 'ipp': 'evaluacion_servicio'}
+    citas = Cita.objects.filter(pk=cita_id)
+    if etapa in relaciones:
+        citas = citas.select_related(relaciones[etapa])
+    cita = citas.first()
+    if not cita:
+        return JsonResponse({'mensaje': 'La cita ya no está disponible.'}, status=404)
     if not motor.elegible(cita) or not cita.psicologo_id or motor.inicio(cita) > timezone.now():
         return JsonResponse({'mensaje': 'Elige una cita reciente que ya haya empezado.'}, status=409)
-    nota = getattr(cita, 'nota_clinica', None)
-    grabacion = getattr(cita, 'grabacion_sesion', None)
-    hay_ipp = bool(flujo._ipp(cita))
-    material = ('Hay una grabación vinculada.' if grabacion else 'Aún no hay una grabación vinculada.') if cita.modalidad == 'Presencial' else (
-        'Hay un evento de Meet vinculado.' if cita.id_evento_google else 'Aún no hay un evento de Meet vinculado.')
-    con_nota = bool(nota and any(gemini.nota_campos(nota).values()))
-    desarrollo = 'En la sesión ficticia se practicó identificar pensamientos ante una situación cotidiana.'
-    ejemplo = gemini.validar({
-        'bitacora': {c: desarrollo if c == 'notas_sesion' and not con_nota else '' for c in gemini.CAMPOS},
-        'paciente': {'objetivo_tarea': 'Anotar una situación y el pensamiento asociado.', 'recomendaciones': ''},
-        'psicologo': {c: desarrollo if c == 'apoyo_ultima_sesion' else '' for c in gemini.CAMPOS_PSICOLOGO},
-    }, con_nota)
-    paso_ia = 'Respuesta de ejemplo validada'
-    if request.POST.get('gemini_demo') == '1':
-        try:
-            ejemplo = gemini.generar_demostracion()
-        except gemini.ErrorGemini as exc:
-            return JsonResponse({'mensaje': exc.mensaje}, status=409 if exc.codigo == 'gemini_configuracion' else 502)
-        paso_ia = 'Respuesta de Gemini validada con un ejercicio universitario ficticio'
-    for tipo, plantilla in (('paciente', 'Pruebas/claude_pascinete.html'),
-                            ('psicologo', 'Pruebas/claude_psioclog.html')):
-        render_to_string(plantilla, {**ejemplo[tipo], 'nombre_paciente': 'Paciente ficticio',
-            'es_exportacion_pdf': True, 'ipp_no_registrado': not hay_ipp})
-    revision = (timezone.localtime(motor.hora_revision(cita)).strftime('%d/%m/%Y %H:%M')
-                if cita.fecha >= motor.INICIO_AUTOMATICO else 'solo por solicitud manual')
-    return JsonResponse({'cita': cita.pk, 'revision': revision,
-        'material': material, 'nota': 'HOPE conservaría la nota y compararía el material.' if con_nota else 'HOPE prepararía los cinco apartados.',
-        'ipp': 'IPP registrado' if hay_ipp else 'IPP no registrado',
-        'pasos': [paso_ia, 'Dos plantillas de reporte renderizadas con datos ficticios',
-                  'Entrega al paciente simulada', 'Entrega al psicólogo simulada']})
+    try:
+        return JsonResponse(pruebas.ejecutar(request, cita, etapa))
+    except pruebas.ERRORES_DE_PRUEBA:
+        return JsonResponse({'mensaje': 'La prueba venció o cambió. Inicia una prueba nueva.'}, status=400)
+    except Exception as exc:
+        referencia = uuid4().hex[:10]
+        logging.getLogger(__name__).error('Prueba del orquestador referencia=%s etapa=%s tipo=%s',
+                                          referencia, etapa, type(exc).__name__)
+        return JsonResponse({'mensaje': f'El servidor tuvo un error en esta etapa. Referencia {referencia}.'}, status=500)
 
 
 @solo_admin

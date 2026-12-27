@@ -7480,10 +7480,7 @@ def generar_reporte_checkin_psicologo_ajax(request):
 # 🔥 MODIFICADO: diseño sobrio (0 emojis) con identidad HOPE / TECTUM,
 # HTML movido a plantillas (correo_reporte_paciente/psicologo.html).
 # ------------------------------------------------------------------------
-def _enviar_email_reporte_paciente_con_pdf(paciente, datos, pdf_bytes, filename, es_tectum=False):
-    if not paciente.email:
-        return
-
+def _preparar_email_reporte_paciente(paciente, datos, pdf_bytes, filename, es_tectum=False):
     sesion_num = datos.get('sesion_numero', 1)
     nombre_paciente = datos.get('nombre_paciente', paciente.first_name or paciente.username)
     nombre_psicologo = datos.get('psicologo', '')
@@ -7510,15 +7507,18 @@ def _enviar_email_reporte_paciente_con_pdf(paciente, datos, pdf_bytes, filename,
     )
     email.attach_alternative(cuerpo_html, 'text/html')
     email.attach(filename, pdf_bytes, 'application/pdf')
+    return email
+
+
+def _enviar_email_reporte_paciente_con_pdf(paciente, datos, pdf_bytes, filename, es_tectum=False):
+    if not paciente.email:
+        return
+    email = _preparar_email_reporte_paciente(paciente, datos, pdf_bytes, filename, es_tectum)
     if email.send(fail_silently=False) != 1:
         raise RuntimeError("SMTP no confirmó la aceptación del mensaje.")
 
 
-def _enviar_email_reporte_psicologo_con_pdf(psicologo, paciente, datos, pdf_bytes, filename, es_tectum=False):
-    email_doc = psicologo.usuario.email if psicologo and psicologo.usuario else None
-    if not email_doc:
-        return
-
+def _preparar_email_reporte_psicologo(psicologo, paciente, datos, pdf_bytes, filename, es_tectum=False):
     sesion_num = datos.get('sesion_numero', 1)
     nombre_doc = psicologo.usuario.first_name if psicologo.usuario else 'Doctor(a)'
     nombre_paciente = datos.get('nombre_paciente', paciente.first_name or paciente.username)
@@ -7541,10 +7541,17 @@ def _enviar_email_reporte_psicologo_con_pdf(psicologo, paciente, datos, pdf_byte
         subject=asunto,
         body=cuerpo_plano,
         from_email=remitente,
-        to=[email_doc],
+        to=[psicologo.usuario.email],
     )
     email.attach_alternative(cuerpo_html, 'text/html')
     email.attach(filename, pdf_bytes, 'application/pdf')
+    return email
+
+
+def _enviar_email_reporte_psicologo_con_pdf(psicologo, paciente, datos, pdf_bytes, filename, es_tectum=False):
+    if not (psicologo and psicologo.usuario and psicologo.usuario.email):
+        return
+    email = _preparar_email_reporte_psicologo(psicologo, paciente, datos, pdf_bytes, filename, es_tectum)
     if email.send(fail_silently=False) != 1:
         raise RuntimeError("SMTP no confirmó la aceptación del mensaje.")
 

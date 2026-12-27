@@ -2,7 +2,7 @@
 
 from django.conf import settings
 from django.core.exceptions import DisallowedHost
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.template.loader import get_template
 from django.views.decorators.cache import never_cache
 
@@ -66,5 +66,8 @@ def error_500(request):
 
 @never_cache
 def error_csrf(request, reason=''):
+    if request.path.startswith('/panel-admin/api/orquestacion/pruebas/'):
+        return JsonResponse({'mensaje': 'La validación de seguridad venció. Recarga el panel y vuelve a intentar.',
+                             'codigo': 'csrf'}, status=403)
     return _pantalla(request, 403, 'Necesitamos que vuelvas a abrir la página',
                      'Para continuar de forma segura, abre de nuevo la página desde tu panel y vuelve a intentarlo.')

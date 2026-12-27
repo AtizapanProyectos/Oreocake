@@ -42,9 +42,15 @@ la síntesis y la transcripción de material clínico con ese servicio.
 
 ## Fase de pruebas en el panel
 
-Selecciona una de las 30 citas recientes. La simulación básica está disponible sin
-variables nuevas. El panel muestra las fuentes registradas y prepara ambas plantillas
-con datos ficticios. La simulación no escribe notas ni envía correos.
+Selecciona una de las 30 citas recientes para abrir el avance por etapas. La prueba comprueba
+las fuentes de esa cita, valida si existe una nota y si tiene IPP, genera dos PDF descargables
+con el motor del servidor y comprueba el correo. La prueba de las fuentes solo devuelve su
+estado. Los PDF y los mensajes usan un ejercicio ficticio.
+
+La opción de correo entrega los dos PDF de prueba exclusivamente al email de la cuenta
+administradora que inició la prueba. Se registra como correo de prueba y requiere marcar
+la casilla de envío. El expediente, los reportes históricos y la cola clínica permanecen
+fuera de esta prueba.
 
 Para habilitar la opción **Probar Gemini con un ejercicio ficticio**, configura estas
 variables en el servicio web de Railway:

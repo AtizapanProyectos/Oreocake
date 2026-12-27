@@ -137,8 +137,17 @@ def _llamar(instruccion, partes, propiedades, *, caso_academico=False):
         )
         respuesta.raise_for_status()
     except requests.RequestException as exc:
-        raise ErrorGemini('gemini_demo_no_disponible',
-                          'Gemini no completó la demostración. Revisa la clave, el modelo o la cuota.') from exc
+        codigo_http = exc.response.status_code if exc.response is not None else None
+        mensaje = {
+            400: 'Gemini rechazó la solicitud. Revisa la clave y el modelo configurados.',
+            401: 'Gemini rechazó la clave configurada.',
+            403: 'La clave de Gemini carece de acceso a este proyecto o modelo.',
+            404: 'Gemini no encontró el modelo configurado.',
+            429: 'Gemini alcanzó el límite de solicitudes o su cuota.',
+        }.get(codigo_http, 'Gemini no respondió a tiempo o el servicio no está disponible.')
+        if codigo_http:
+            mensaje = f'{mensaje} HTTP {codigo_http}.'
+        raise ErrorGemini('gemini_demo_no_disponible', mensaje) from exc
     try:
         candidato, *_ = respuesta.json()['candidates']
         if candidato.get('finishReason') != 'STOP':

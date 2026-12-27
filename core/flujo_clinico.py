@@ -275,7 +275,7 @@ def _credenciales():
         raise PasoBloqueado('La configuración de Google no es válida.', 'sin_permisos', 'google_configuracion') from None
 
 
-def _leer_meet(cita):
+def _leer_meet(cita, *, timeout=25):
     from google.auth.transport.requests import AuthorizedSession
     if not cita.id_evento_google:
         raise PasoBloqueado('La sesión no tiene evento de Meet. Capture las notas en el expediente.')
@@ -283,7 +283,7 @@ def _leer_meet(cita):
         from urllib.parse import quote
         with AuthorizedSession(_credenciales()) as session:
             response = session.get('https://www.googleapis.com/calendar/v3/calendars/primary/events/' +
-                                   quote(cita.id_evento_google, safe=''), timeout=25)
+                                   quote(cita.id_evento_google, safe=''), timeout=timeout)
             _validar_respuesta_google(response)
             event = response.json()
     except Exception as exc:
@@ -309,7 +309,7 @@ def _validar_respuesta_google(response):
     response.raise_for_status()
 
 
-def _leer_documentos(adjuntos):
+def _leer_documentos(adjuntos, *, timeout=25):
     # Solo exportación autenticada. Nunca se interpreta una pantalla HTML de login como nota clínica.
     from google.auth.transport.requests import AuthorizedSession
     if len(adjuntos) > 8:
@@ -321,7 +321,7 @@ def _leer_documentos(adjuntos):
             if not match:
                 continue
             response = session.get(f'https://www.googleapis.com/drive/v3/files/{match.group(1)}/export',
-                                   params={'mimeType': 'text/plain'}, timeout=25)
+                                   params={'mimeType': 'text/plain'}, timeout=timeout)
             _validar_respuesta_google(response)
             if 'text/html' in response.headers.get('Content-Type', '').lower() or '<html' in response.text[:200].lower():
                 raise PasoBloqueado('Google devolvió una página web en lugar de notas.', 'sin_permisos')

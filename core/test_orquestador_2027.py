@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta
+import base64
 import json
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -146,9 +147,11 @@ class Orquestador2027Tests(TestCase):
                 patch('core.gemini_clinico._llamar') as externo:
             self.assertEqual(self.client.get(url).json()['citas'][0]['id'], self.cita.pk)
             self.assertEqual(self.client.get(simular).status_code, 405)
-            resultado = self.client.post(simular)
+            inicio = self.client.post(simular, {'paso': 'inicio'})
+            resultado = self.client.post(simular, {'paso': 'ipp'})
+        self.assertEqual(len(inicio.json()['etapas']), 8)
         self.assertEqual(resultado.status_code, 200)
-        self.assertEqual(resultado.json()['ipp'], 'IPP no registrado')
+        self.assertIn('IPP no registrado', resultado.json()['mensaje'])
         externo.assert_not_called()
         self.assertFalse(TrabajoProceso.objects.exists())
         self.assertFalse(EstadoFlujoSesion.objects.exists())
@@ -193,9 +196,10 @@ class Orquestador2027Tests(TestCase):
             'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(self.respuesta())}]},
         }]}
         with patch('core.centro_operaciones.timezone.now', return_value=self.inicio + timedelta(days=1)):
-            respuesta = self.client.post(reverse('orquestacion_simular_cita', args=[self.cita.pk]), {'gemini_demo': '1'})
+            respuesta = self.client.post(reverse('orquestacion_simular_cita', args=[self.cita.pk]),
+                                          {'paso':'ia', 'gemini_demo': '1'})
         self.assertEqual(respuesta.status_code, 200, respuesta.content)
-        self.assertIn('ejercicio universitario ficticio', respuesta.json()['pasos'][0])
+        self.assertIn('ejercicio universitario ficticio', respuesta.json()['mensaje'])
         llamada = enviar.call_args.kwargs['json']
         self.assertEqual(json.loads(llamada['contents'][0]['parts'][0]['text']), gemini.CASO_ACADEMICO)
         self.assertIn('ejercicio universitario ficticio', llamada['systemInstruction']['parts'][0]['text'])
@@ -212,6 +216,43 @@ class Orquestador2027Tests(TestCase):
                 invocar()
             self.assertEqual(error.exception.codigo, 'gemini_clinico_no_disponible')
         enviar.assert_not_called()
+
+    @patch('core.views._obtener_logo_base64', return_value='')
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-prueba-ficticia')
+    def test_prueba_genera_pdfs_y_smtp_solo_a_la_cuenta_administradora(self, convertir, logo):
+        self.admin.email = 'admin@example.test'
+        self.admin.save(update_fields=('email',))
+        url = reverse('orquestacion_simular_cita', args=[self.cita.pk])
+        adjuntos = {}
+        with patch('core.centro_operaciones.timezone.now', return_value=self.inicio + timedelta(days=1)):
+            for tipo in ('paciente', 'psicologo'):
+                respuesta = self.client.post(url, {'paso': 'pdf_' + tipo}).json()
+                self.assertEqual(respuesta['estado'], 'ok')
+                adjuntos['pdf_' + tipo] = respuesta['pdf']
+                adjuntos['firma_' + tipo] = respuesta['firma']
+            prueba = self.client.post(url, {'paso': 'correo', **adjuntos})
+            self.assertEqual(prueba.json()['estado'], 'ok')
+            self.assertEqual(len(mail.outbox), 0)
+            alterados = {**adjuntos, 'pdf_paciente': base64.b64encode(b'%PDF-cambiado').decode()}
+            rechazo = self.client.post(url, {'paso': 'correo', 'enviar_demo': '1', **alterados})
+            self.assertEqual(rechazo.json()['estado'], 'error')
+            self.assertEqual(len(mail.outbox), 0)
+            envio = self.client.post(url, {'paso': 'correo', 'enviar_demo': '1', **adjuntos})
+        self.assertEqual(envio.json()['estado'], 'ok')
+        self.assertEqual(convertir.call_count, 2)
+        self.assertIn('Paciente ficticio', convertir.call_args.args[0])
+        self.assertEqual([msg.to for msg in mail.outbox], [['admin@example.test'], ['admin@example.test']])
+        self.assertTrue(all('[PRUEBA HOPE]' in msg.subject for msg in mail.outbox))
+        self.assertFalse(ReporteClinicoPDF.objects.exists())
+
+    def test_prueba_rechaza_csrf_con_mensaje_json(self):
+        from django.test import Client
+
+        admin = Client(enforce_csrf_checks=True)
+        admin.force_login(self.admin)
+        respuesta = admin.post(reverse('orquestacion_simular_cita', args=[self.cita.pk]), {'paso': 'inicio'})
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(respuesta.json()['codigo'], 'csrf')
 
     def test_comida_en_bloque_personalizado_y_modalidad_inicial(self):
         dia = self.inicio.date() + timedelta(days=14)

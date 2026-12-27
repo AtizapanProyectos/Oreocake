@@ -2,7 +2,7 @@
 <section class="oc-preview" aria-labelledby="oc-preview-title">
   <div>
     <h2 id="oc-preview-title">Fase de pruebas</h2>
-    <p>Elige una cita reciente para simular el flujo con datos ficticios.</p>
+    <p>Revisa las fuentes de una cita y prueba los PDF y el correo con un caso ficticio.</p>
   </div>
   <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-simular="{% url 'orquestacion_simular_cita' 0 %}">
     {% csrf_token %}
@@ -14,7 +14,21 @@
       <input type="checkbox" name="gemini_demo" value="1"> Probar Gemini con un ejercicio ficticio
     </label>
     {% endif %}
+    {% if request.user.email %}
+    <label class="oc-preview-opcion">
+      <input type="checkbox" name="enviar_demo" value="1"> Enviar los dos PDF ficticios al correo de mi cuenta de administrador
+    </label>
+    {% endif %}
   </form>
   <div id="oc-preview-result" role="status" aria-live="polite"></div>
+  <dialog id="oc-preview-dialog" aria-labelledby="oc-preview-dialog-title">
+    <header>
+      <h2 id="oc-preview-dialog-title">Prueba del orquestador</h2>
+      <form method="dialog"><button type="submit">Cerrar</button></form>
+    </header>
+    <p id="oc-preview-sesion"></p>
+    <p id="oc-preview-progreso" role="status" aria-live="polite"></p>
+    <ol id="oc-preview-etapas"></ol>
+  </dialog>
 </section>
 <script src="{% static 'js/pruebas_orquestador.js' %}" defer></script>
