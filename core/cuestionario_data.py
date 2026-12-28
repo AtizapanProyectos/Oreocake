@@ -79,3 +79,18 @@ CUESTIONARIO_CLINICO = {
         ]
     }
 }
+
+PREGUNTA_ORIGEN_HOPE = {
+    "id": "como_te_enteraste_de_hope",
+    "tipo": "texto",
+    "pregunta": "¿Cómo te enteraste de HOPE?",
+}
+
+CUESTIONARIO_HOPE = {
+    flujo: {
+        **datos,
+        "preguntas": [pregunta for pregunta in datos["preguntas"]
+                      if pregunta["id"] != "preferencia_terapeuta"] + [PREGUNTA_ORIGEN_HOPE],
+    } if flujo in ("individual", "pareja", "familiar", "tercero") else datos
+    for flujo, datos in CUESTIONARIO_CLINICO.items()
+}

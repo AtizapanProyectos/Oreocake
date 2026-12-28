@@ -72,7 +72,7 @@ from django.conf import settings
 
 from .models import *
 from . import puente
-from .cuestionario_data import CUESTIONARIO_CLINICO
+from .cuestionario_data import CUESTIONARIO_CLINICO, CUESTIONARIO_HOPE
 from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
 from django.utils import timezone
@@ -912,7 +912,7 @@ def inicio(request):
 
     articulos = ArticuloPrensa.objects.filter(publicado=True)[:6]
     context = {
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO),
+        'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'articulos_prensa': articulos,
     }
@@ -957,7 +957,7 @@ def inicio_tectum_beneficios(request):
 
 def modulo_informativo(request):
     context = {
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO)
+        'cuestionario_json': json.dumps(CUESTIONARIO_HOPE)
     }
     return render(request, 'informativo.html', context)
 
@@ -4560,7 +4560,7 @@ def sesion_individual(request):
         'dias_disponibles_json': dias_json,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO),
+        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO if es_tectum else CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'es_tectum': es_tectum,
         'es_usuario_tectum': es_tectum,
@@ -4589,7 +4589,7 @@ def sesion_pareja(request):
         'dias_disponibles_json': dias_json,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO),
+        'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
     }
     return render(request, 'sesion_pareja.html', context)
@@ -4612,7 +4612,7 @@ def sesion_familia(request):
         'dias_disponibles_json': dias_json,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO),
+        'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
     }
     return render(request, 'sesion_familia.html', context)
@@ -12419,7 +12419,7 @@ def recepcion_agregar_paciente(request):
         'logo_url': _recepcion_logo_url(),
         'url_inicio': reverse('panel_recepcion'),
         # Mismo contrato que inicio.html: cuestionario_json es OBLIGATORIO
-        'cuestionario_json': json.dumps(CUESTIONARIO_CLINICO),
+        'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'origen_recepcion': True,
     }
     return render(request, 'registro_hope_recepcion.html', contexto)
