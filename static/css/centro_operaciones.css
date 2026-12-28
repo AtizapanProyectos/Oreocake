@@ -41,3 +41,25 @@
 #oc-detail .oc-flow-dot {left:-10px;top:calc(50% - 10px)}
 #oc-detail .oc-flow-step:not(:last-child)::after {left:100%;top:50%;width:32px;height:2px}
 #oc-detail .oc-flow-step.procesando {outline:2px solid #24906e}
+
+.oc-automatico {padding:clamp(16px,3vw,28px); margin-bottom:24px; border:1px solid var(--line); border-radius:20px; background:#f2f7f4;}
+.oc-automatico > header {display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:18px;}
+.oc-automatico h2 {margin:0; font-size:21px;}
+.oc-automatico p {margin:4px 0 0; font-size:12px; line-height:1.5; color:var(--muted);}
+.oc-automatico .oc-auto-estado {display:flex; align-items:center; gap:8px; padding:7px 12px; border-radius:24px; background:#e4ece8; color:var(--ink); font-weight:800;}
+.oc-auto-estado::before {content:''; width:9px; height:9px; border-radius:50%; background:currentColor;}
+.oc-auto-estado[data-estado="procesando"]::before {animation:oc-pulso 1.8s infinite;}
+.oc-automatico .oc-auto-estado:is([data-estado="procesando"],[data-estado="esperando"]) {background:#d9eee4; color:#1d6148;}
+.oc-automatico .oc-auto-estado:is([data-estado="sin_senal"],[data-estado="sin_groq"]) {background:#fae6de; color:#923c29;}
+.oc-auto-grupos {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:12px;}
+.oc-auto-grupo {--estado:#798c86; border:1px solid var(--line); border-top:3px solid var(--estado); border-radius:12px; background:white; padding:12px 14px;}
+.oc-auto-grupo.en_curso {--estado:#3d6796;}
+.oc-auto-grupo:is(.en_cola,.espera_hora,.espera_material) {--estado:#ab781f;}
+.oc-auto-grupo.entregadas {--estado:#268164;}
+.oc-auto-grupo.error {--estado:#ac513d;}
+.oc-auto-grupo header {display:flex; justify-content:space-between; align-items:baseline; gap:8px;}
+.oc-auto-grupo h3 {margin:0; font-size:14px;}
+.oc-auto-grupo header strong {font-size:21px; font-variant-numeric:tabular-nums;}
+.oc-auto-grupo div {margin-top:8px; padding-top:8px; border-top:1px solid var(--line);}
+#operations .oc-auto-grupo button {border:0; padding:2px 5px; color:#176044; text-decoration:underline; text-underline-offset:3px;}
+@media(prefers-reduced-motion:reduce) {.oc-auto-estado::before {animation:none!important;}}

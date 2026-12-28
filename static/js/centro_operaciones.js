@@ -16,8 +16,46 @@
    $('oc-mode-description').textContent = !automaticoDisponible
      ? 'Envío clínico automático desactivado.'
      : modo === 'automatico'
-       ? 'El maestro busca citas elegibles y prioriza tus solicitudes.'
+       ? 'Groq procesa las citas desde 2027 a partir de 90 minutos después del cierre programado.'
        : 'El maestro solo atiende las citas que solicites.';
+ }
+ function mostrarActividad(actividad) {
+   const estados = {
+     procesando: 'Procesando una cita', esperando: 'Esperando citas', manual: 'Automático en pausa',
+     sin_senal: 'Sin señal reciente del maestro', sin_groq: 'Falta configurar Groq en el maestro',
+   };
+   const indicador = $('oc-auto-estado');
+   if (indicador.textContent !== estados[actividad.estado]) indicador.textContent = estados[actividad.estado];
+   indicador.dataset.estado = actividad.estado;
+   $('oc-auto-senal').textContent = actividad.senal ? `Última señal · ${fmt(actividad.senal)} CDMX` : 'El maestro aún no ha dado señal.';
+   const secciones = [
+     ['en_curso', 'En proceso'], ['en_cola', 'Listas para iniciar'], ['espera_hora', 'Esperando el horario'],
+     ['espera_material', 'En espera o reintento'], ['entregadas', 'Ambos PDF enviados'], ['error', 'Requieren atención'],
+   ];
+   const lista = $('oc-auto-grupos');
+   const seccionEnFoco = document.activeElement?.closest('#oc-auto-grupos');
+   const citaEnFoco = seccionEnFoco ? document.activeElement.dataset.cita : null;
+   lista.replaceChildren(...secciones.map(([clave, titulo]) => {
+     const {total, citas} = actividad.grupos[clave];
+     const tarjeta = node('article', null, `oc-auto-grupo ${clave}`);
+     const cabecera = node('header');
+     cabecera.append(node('h3', titulo), node('strong', total));
+     tarjeta.append(cabecera);
+     for (const cita of citas) {
+       const fila = node('div');
+       const boton = node('button', `Cita #${cita.id}`);
+       boton.type = 'button';
+       boton.dataset.cita = cita.id;
+       boton.onclick = () => detail({id: cita.id});
+       const partes = [cita.etapa, ['en_curso', 'en_cola', 'entregadas', 'espera_hora'].includes(clave) ? '' : cita.mensaje,
+         cita.proximo ? `${clave === 'espera_hora' ? 'A partir de' : 'Próximo intento'} ${fmt(cita.proximo)}` : ''];
+       fila.append(boton);
+       if (partes.some(Boolean)) fila.append(node('p', partes.filter(Boolean).join(' · ')));
+       tarjeta.append(fila);
+     }
+     return tarjeta;
+   }));
+   if (citaEnFoco) lista.querySelector(`[data-cita="${citaEnFoco}"]`)?.focus({preventScroll:true});
  }
  function mostrarEntregas(conteo) {
    const grupos = [
@@ -47,6 +85,7 @@
      });
      mostrarModo(respuesta.modo, true);
      $('oc-message').textContent = 'Modo guardado.';
+     await refresh();
    } catch (error) {
      $('oc-mode').value = modoActual;
      $('oc-message').textContent = error.message;
@@ -80,7 +119,7 @@
  }
  function detail(row) {
    detailId = row.id;
-   $('oc-detail-title').textContent = `Sesión #${row.id} · ${row.paciente}`;
+   $('oc-detail-title').textContent = `Sesión #${row.id}${row.paciente ? ' · ' + row.paciente : ''}`;
    $('oc-detail-status').textContent = 'Consultando avance…';
    $('oc-detail-body').replaceChildren();
    $('oc-copy-ipp').hidden = true;
@@ -98,6 +137,7 @@
    try {
      const {fila, eventos, ipp} = await request(`${root.dataset.url}${id}/`, {cache: 'no-store'});
      if (detailId !== id) return;
+     $('oc-detail-title').textContent = `Sesión #${fila.id} · ${fila.paciente}`;
      $('oc-detail-status').textContent = `${fila.estado_label} · ${fila.siguiente}${fila.mensaje ? ' · ' + fila.mensaje : ''}`;
      $('oc-test-pdf').disabled = $('oc-test-full').disabled = !fila.elegible || ['procesando', 'completado'].includes(fila.estado);
      if (ipp.url) {
@@ -139,6 +179,7 @@
  async function refresh(){if(loading)return;loading=true;try{const d=await request(root.dataset.url+'?'+params());rows=d.filas;pages=d.paginas;page=d.pagina;$('oc-sync').textContent=`Actualizado ${fmt(d.actualizado)}`;$('oc-capacity').textContent=d.activo?`Capacidad: ${d.capacidad} · ${d.ejecucion_activa?'Ejecución en curso':'En espera · último intento: '+fmt(d.ultimo_intento)}`:'Motor desactivado';$('oc-total').textContent=`· ${d.total}`;$('oc-page').textContent=`Página ${page} de ${pages}`;$('oc-prev').disabled=page<=1;$('oc-next').disabled=page>=pages;
  if (!cambiandoModo) mostrarModo(d.modo, d.activo);
  mostrarEntregas(d.resumen_citas);
+ mostrarActividad(d.actividad_automatica);
  const k=d.kpi;$('oc-kpis').replaceChildren();[['Etapas terminadas hoy',k.ejecuciones],['Etapas exitosas',k.exitos],['Intentos con incidencia',k.incidencias],['Tasa de éxito',k.tasa===null?'Sin datos':k.tasa+'%'],['Duración promedio',k.duracion===null?'Sin datos':(k.duracion/1000).toFixed(1)+' s'],['Resolución promedio',k.resolucion===null?'Sin datos':(k.resolucion/60000).toFixed(1)+' min']].forEach(([label,value])=>{const a=node('article');a.append(node('small',label),node('strong',value));$('oc-kpis').append(a);});
  const tarjetas = rows.map(cita => {
    const tarjeta = node('article', null, 'oc-card');

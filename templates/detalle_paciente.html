@@ -429,7 +429,7 @@
                                 <p class="session-badge badge-bitacora">{{ documento.estado }}</p>
                                 {% if documento.complemento %}
                                 <div class="timeline-node node-teal-brand">
-                                    <h4>Anexo de la fuente de la sesión</h4>
+                                    <h4>{% if documento.proveedor == 'groq' %}Complemento generado por IA{% else %}Anexo de la fuente de la sesión{% endif %}</h4>
                                     {% with anexo=documento.complemento %}
                                     {% if anexo.como_llega %}<p><strong>Cómo llega</strong><br>{{ anexo.como_llega|linebreaksbr }}</p>{% endif %}
                                     {% if anexo.notas_sesion %}<p><strong>Desarrollo</strong><br>{{ anexo.notas_sesion|linebreaksbr }}</p>{% endif %}

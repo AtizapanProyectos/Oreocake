@@ -41,18 +41,21 @@ class Orquestador2027Tests(TestCase):
             'psicologo': {c: desarrollo for c in gemini.CAMPOS_PSICOLOGO},
         }, con_nota=not desarrollo)
 
-    @patch('core.orquestador.automatico_disponible', return_value=True)
-    def test_corte_y_revision_a_las_diez_y_media(self, habilitado):
+    def test_corte_y_revision_a_las_diez_y_media(self):
         vieja = Cita.objects.create(paciente=self.paciente, fecha=date(2026, 12, 31), hora=time(8))
         self.assertEqual(motor.hora_revision(self.cita), self.inicio.replace(hour=10, minute=30))
         self.assertFalse(Cita.objects.filter(motor.citas_automaticas(self.inicio.replace(hour=10, minute=29))).exists())
         elegibles = Cita.objects.filter(motor.citas_automaticas(self.inicio.replace(hour=10, minute=30)))
         self.assertEqual(list(elegibles), [self.cita])
-        ControlOrquestador.objects.create(clave='modo', token='automatico')
+        self.assertTrue(motor.modo_automatico())
         motor.registrar(vieja)
+        with patch('core.orquestador.timezone.now', return_value=self.inicio.replace(hour=10, minute=29)):
+            motor.correr()
+        self.assertFalse(TrabajoProceso.objects.filter(cita=self.cita).exists())
         with patch('core.orquestador.timezone.now', return_value=self.inicio.replace(hour=10, minute=30)):
             motor.correr()
         self.assertFalse(TrabajoProceso.objects.filter(cita=vieja, intentos__gt=0).exists())
+        self.assertEqual(TrabajoProceso.objects.get(cita=self.cita, etapa='lectura').error, 'sin_grabacion')
 
     @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
     @patch('core.views._obtener_logo_base64', return_value='')
@@ -63,15 +66,14 @@ class Orquestador2027Tests(TestCase):
         GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor,
                                         transcripcion='Transcripción ficticia de una sesión presencial.')
         with patch('core.orquestador.timezone.now', return_value=self.inicio.replace(hour=10, minute=30)), \
-                patch('core.gemini_clinico.generar', return_value=self.respuesta('')) as ia:
-            motor.solicitar(self.cita, self.admin)
+                patch('core.groq_clinico.generar', return_value=self.respuesta('')) as ia:
             motor.correr()
             motor.correr()
         meet.assert_not_called()
         ia.assert_called_once()
         nota.refresh_from_db()
         self.assertEqual(nota.notas_sesion, 'Nota original del profesional.')
-        self.assertEqual(EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['gemini']['estado'],
+        self.assertEqual(EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['documental']['estado'],
                          'Revisado por IA, sin aportes nuevos')
         self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
         self.assertEqual(len(mail.outbox), 2)
@@ -82,11 +84,43 @@ class Orquestador2027Tests(TestCase):
         for reporte in ReporteClinicoPDF.objects.filter(cita=self.cita):
             self.assertIsNone(reporte.datos_ia_snapshot['ipp_valor'])
 
+    @patch.dict('os.environ', {'HOPE_GROQ_CLINICO_AUTORIZADO': '1', 'GROQ_API_KEY': 'prueba-local',
+                               'HOPE_GROQ_MODELO': 'openai/gpt-oss-120b'})
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    @patch('core.transcripcion_audio._transcribir', side_effect=['Primer fragmento.', 'Segundo fragmento.'])
+    @patch('core.transcripcion_audio._extraer_fragmento', side_effect=[(b'wav', 2, False), (b'wav', 2, True)])
+    def test_automatico_reanuda_audio_y_muestra_la_cita_en_proceso(self, extraer, transcribir, logo, pdf):
+        grabacion = GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor, audio='ficticio.wav')
+        ahora = motor.hora_revision(self.cita)
+
+        def sintetizar(cita, texto, nota, *, transcripcion):
+            self.assertEqual(texto, 'Primer fragmento.\nSegundo fragmento.')
+            actividad = self.client.get(reverse('orquestacion_datos')).json()['actividad_automatica']
+            self.assertEqual(actividad['estado'], 'procesando')
+            self.assertEqual(actividad['grupos']['en_curso']['citas'][0]['id'], cita.pk)
+            return self.respuesta()
+
+        with patch('core.orquestador.timezone.now', return_value=ahora), \
+                patch('core.groq_clinico.generar') as ia:
+            motor.correr()
+            ia.assert_not_called()
+        self.assertEqual(TrabajoProceso.objects.get(cita=self.cita, etapa='lectura').error, 'audio_en_curso')
+        with patch('core.orquestador.timezone.now', return_value=ahora + timedelta(seconds=6)), \
+                patch('core.groq_clinico.generar', side_effect=sintetizar) as ia:
+            motor.correr()
+            motor.correr()
+            ia.assert_called_once()
+        grabacion.refresh_from_db()
+        self.assertEqual(grabacion.transcripcion, 'Primer fragmento.\nSegundo fragmento.')
+        self.assertEqual([llamada.args[1] for llamada in extraer.call_args_list], [0, 1])
+        self.assertEqual(transcribir.call_count, 2)
+        self.assertEqual(len(mail.outbox), 2)
+
     @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
     @patch('core.views._obtener_logo_base64', return_value='')
     @patch('core.flujo_clinico._leer_documentos', return_value='Contenido ficticio de Meet.')
-    @patch('core.orquestador.automatico_disponible', return_value=True)
-    def test_citas_simultaneas_esperan_sus_documentos_por_separado(self, habilitado, documentos, logo, pdf):
+    def test_citas_simultaneas_esperan_sus_documentos_por_separado(self, documentos, logo, pdf):
         self.cita.modalidad, self.cita.id_evento_google = 'En línea', 'evento-a'
         self.cita.save(update_fields=('modalidad', 'id_evento_google'))
         otra = Cita.objects.create(
@@ -98,12 +132,12 @@ class Orquestador2027Tests(TestCase):
         notas = {'title': 'Notas de Gemini', 'fileUrl': 'https://docs.google.com/document/d/notas/edit'}
         transcripcion = {'title': 'Transcripción', 'fileUrl': 'https://docs.google.com/document/d/texto/edit'}
         momento = motor.hora_revision(self.cita)
-        ControlOrquestador.objects.create(clave='modo', token='automatico')
         with patch('core.orquestador.timezone.now', return_value=momento), \
                 patch('core.flujo_clinico._leer_meet',
-                      side_effect=lambda cita: [notas, transcripcion] if cita.pk == self.cita.pk else [notas]), \
-                patch('core.gemini_clinico.generar', return_value=self.respuesta()) as ia:
+                      side_effect=lambda cita: [notas, transcripcion] if cita.pk == self.cita.pk else []), \
+                patch('core.groq_clinico.generar', return_value=self.respuesta()) as ia:
             motor.correr()
+            datos = self.client.get(reverse('orquestacion_datos')).json()['actividad_automatica']['grupos']
         ia.assert_called_once()
         self.assertEqual(documentos.call_count, 2)
         self.assertTrue(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).exists())
@@ -111,33 +145,34 @@ class Orquestador2027Tests(TestCase):
         trabajo = TrabajoProceso.objects.get(cita=otra, etapa='meet')
         self.assertEqual(trabajo.error, 'sin_documentos')
         self.assertGreater(trabajo.proximo_intento, momento)
+        self.assertEqual(datos['entregadas']['citas'][0]['id'], self.cita.pk)
+        self.assertEqual(datos['espera_material']['citas'][0]['id'], otra.pk)
 
     @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
     @patch('core.views._obtener_logo_base64', return_value='')
-    def test_nota_del_psicologo_guardada_durante_la_consulta_de_gemini(self, logo, pdf):
+    def test_nota_del_psicologo_guardada_durante_la_consulta_de_groq(self, logo, pdf):
         GrabacionSesion.objects.create(cita=self.cita, psicologo=self.doctor,
                                        transcripcion='Transcripción ficticia.')
         momento = motor.hora_revision(self.cita)
 
-        def redactar(cita, texto, nota):
+        def redactar(cita, texto, nota, *, transcripcion):
             self.assertIsNone(nota)
             HistorialClinico.objects.create(cita=cita, paciente=cita.paciente, psicologo=cita.psicologo,
                                            notas_sesion='Texto escrito por el psicólogo.')
             return self.respuesta()
 
         with patch('core.orquestador.timezone.now', return_value=momento), \
-                patch('core.gemini_clinico.generar', side_effect=redactar):
-            motor.solicitar(self.cita, self.admin)
+                patch('core.groq_clinico.generar', side_effect=redactar):
             motor.correr()
         self.assertFalse(ReporteClinicoPDF.objects.exists())
         self.assertEqual(TrabajoProceso.objects.get(cita=self.cita, etapa='escritura').error, 'nota_actualizada')
         with patch('core.orquestador.timezone.now', return_value=momento + timedelta(minutes=2)), \
-                patch('core.gemini_clinico.generar', return_value=self.respuesta('Complemento con evidencia.')) as ia:
+                patch('core.groq_clinico.generar', return_value=self.respuesta('Complemento con evidencia.')) as ia:
             motor.correr()
         self.assertEqual(ia.call_args.args[2].notas_sesion, 'Texto escrito por el psicólogo.')
         nota = HistorialClinico.objects.get(cita=self.cita)
         self.assertEqual(nota.notas_sesion, 'Texto escrito por el psicólogo.')
-        revision = EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['gemini']
+        revision = EstadoFlujoSesion.objects.get(cita=self.cita).datos_clinicos['documental']
         self.assertEqual(revision['complemento']['notas_sesion'], 'Complemento con evidencia.')
         self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
 
@@ -171,12 +206,11 @@ class Orquestador2027Tests(TestCase):
         self.assertContains(panel, reverse('orquestacion_citas_prueba'))
         self.assertContains(panel, 'js/pruebas_orquestador.js')
 
-    def test_no_procesa_trabajos_automaticos_aunque_el_modo_haya_quedado_guardado(self):
+    def test_pausar_el_modo_automatico_detiene_trabajos_programados(self):
         from .views import procesar_citas_pendientes_de_reporte
 
-        ControlOrquestador.objects.create(clave='modo', token='automatico')
         motor.registrar(self.cita)
-        self.assertEqual(self.client.post(reverse('orquestacion_modo'), {'modo': 'automatico'}).status_code, 409)
+        self.assertEqual(self.client.post(reverse('orquestacion_modo'), {'modo': 'manual'}).status_code, 200)
         self.assertEqual(self.client.get(reverse('procesar_reportes_citas_manual')).status_code, 405)
         momento = motor.hora_revision(self.cita) + timedelta(minutes=1)
         with patch('core.orquestador.timezone.now', return_value=momento), \
@@ -367,7 +401,7 @@ class Orquestador2027Tests(TestCase):
         self.assertIn('IPP no registrado', convertir.call_args_list[0].args[0])
         self.assertNotIn('Texto reservado para el psicólogo.', convertir.call_args_list[0].args[0])
         self.assertIn('Texto reservado para el psicólogo.', convertir.call_args_list[1].args[0])
-        self.assertFalse(motor.modo_automatico())
+        self.assertTrue(motor.modo_automatico())
 
     def test_ejecucion_real_respeta_horario_y_permisos(self):
         url = reverse('orquestacion_ejecutar_real', args=[self.cita.pk])

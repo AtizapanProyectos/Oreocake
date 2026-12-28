@@ -7,7 +7,7 @@ from core.orquestador import correr, reconciliar
 
 
 class Command(BaseCommand):
-    help = 'Atiende solicitudes manuales del centro de orquestación.'
+    help = 'Atiende solicitudes manuales y citas automáticas desde 2027.'
 
     def add_arguments(self, parser):
         parser.add_argument('--continuo', action='store_true', help='Escucha solicitudes como servicio permanente.')

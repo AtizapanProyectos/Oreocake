@@ -11,6 +11,13 @@
   <select id="oc-mode" disabled><option value="manual">Manual</option><option value="automatico"{% if not automatico_disponible %} disabled{% endif %}>Automático</option></select>
   <span id="oc-sync">Conectando…</span><p id="oc-capacity">Consultando el maestro…</p>
  </div></header>
+ <section class="oc-automatico" aria-labelledby="oc-auto-title">
+  <header>
+   <div><h2 id="oc-auto-title">Actividad automática desde 2027</h2><p id="oc-auto-senal"></p></div>
+   <p id="oc-auto-estado" class="oc-auto-estado" role="status">Consultando el maestro…</p>
+  </header>
+  <div id="oc-auto-grupos" class="oc-auto-grupos"></div>
+ </section>
  {% include 'includes/selector_pruebas_orquestador.html' %}
  <section id="oc-deliveries" class="oc-deliveries" aria-label="Estado de las citas según los filtros"></section>
  <section id="oc-kpis" class="oc-kpis" aria-label="Indicadores de ejecuciones de hoy"></section>

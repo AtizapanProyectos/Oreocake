@@ -4,15 +4,15 @@
 
 El selector **Procesar una cita** está disponible para administradores en
 `/panel-admin/automatizacion-notas/`. La ejecución real requiere el maestro activo.
-El envío clínico automático está desactivado en esta versión, incluso si el maestro
-atiende solicitudes manuales. El indicador usa hora CDMX.
+El modo automático está habilitado de forma predeterminada si el maestro está activo.
+El panel muestra la última señal del maestro, la etapa en curso, la cola, los reintentos,
+las entregas y las incidencias. Los indicadores usan hora CDMX.
 `orquestar_procesos` sustituye a los dos comandos anteriores, eliminados del código.
 Retira sus programaciones durante el corte y activa únicamente el cron maestro.
 
-El selector del panel comparte el modo con el servicio cron. En Manual, el modo
-predeterminado, el maestro atiende solicitudes individuales y lotes filtrados. Para una
-activación futura, el modo automático buscaría citas a partir del 1 de enero de 2027,
-90 minutos después de su cierre programado.
+El selector del panel comparte el modo con el servicio maestro. En Manual, el maestro
+atiende solicitudes individuales y lotes filtrados. En Automático, también busca citas
+a partir del 1 de enero de 2027, 90 minutos después de su cierre programado.
 Una cita de 8:00 a 9:00 se revisa a partir de las 10:30, en hora de Ciudad de México.
 Las citas de 2026 y anteriores se atienden por solicitud manual con su flujo histórico.
 Las solicitudes individuales conservan prioridad y pueden iniciar antes del corte horario.
@@ -24,16 +24,14 @@ operativa; el botón no autoriza un reenvío de un correo incierto.
 
 ## Notas y Check-In desde 2027
 
-El flujo clínico automático requiere una integración autorizada para esta actividad.
-Los [términos estándar de Gemini API](https://ai.google.dev/gemini-api/terms) restringen
-su uso en la práctica clínica también en la modalidad de pago. Esta versión bloquea
-la síntesis y la transcripción de material clínico con ese servicio.
+Groq usa las credenciales clínicas autorizadas del servicio maestro. La prueba de
+Gemini del panel usa exclusivamente el ejercicio ficticio.
 
-- En línea, el orquestador busca las notas de Gemini y la transcripción adjuntas al evento
-  de Calendar de esa cita. Si falta alguno de los documentos, deja la cita en espera y
-  vuelve a buscar. Los archivos se leen con los permisos privados de la cuenta de Google.
+- En línea, el orquestador busca las notas de Meet y la transcripción adjuntas al evento
+  de Calendar de esa cita. Puede trabajar con uno de los dos documentos. Si faltan ambos,
+  deja la cita en espera. La lectura usa los permisos privados de la cuenta de Google.
 - En presencial, la revisión parte de la transcripción guardada en **Grabaciones de Sesiones**.
-  Cuando solo hay audio, el flujo prepara fragmentos con FFmpeg para un transcriptor autorizado.
+  Cuando solo hay audio, el flujo automático prepara fragmentos con FFmpeg y los transcribe con Groq.
   El maestro necesita acceso al almacén privado compartido donde la web guardó el audio.
 - La nota del profesional se incluye en la revisión si existe y se conserva en el expediente.
   Los aportes de IA se guardan aparte. Si no hay aportes nuevos, esa revisión queda registrada.
@@ -105,8 +103,9 @@ esta prueba. El proceso maestro no necesita estas variables.
    por separado. Verificar descargas autenticadas de los PDF nuevos.
 
 El límite temporal se comprueba **entre etapas**: una llamada en curso puede superar los
-240 segundos totales. Google tiene timeout por solicitud; Groq 45 s y sin reintentos SDK;
-SMTP 30 s. La reserva por etapa vence a los diez minutos. Una ejecución que encuentra
+240 segundos totales. Google tiene timeout por solicitud, la síntesis Groq tiene un límite
+de 105 s sin reintentos SDK y SMTP tiene un límite de 30 s. La reserva por etapa vence
+a los diez minutos. Una ejecución que encuentra
 la reserva global ocupada termina sin procesar. Railway omite el siguiente cron si la
 ejecución anterior aún no termina: https://docs.railway.com/cron-jobs
 

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 import logging
 from uuid import uuid4
 from django.core.paginator import Paginator
@@ -42,6 +42,7 @@ ACCIONES = {
     'sin_grabacion': 'Vincular el audio de la cita en Grabaciones de Sesiones.',
     'gemini_clinico_no_disponible': 'El flujo real espera una integración autorizada para este uso.',
     'groq_no_autorizado': 'Verifica la autorización y la clave de Groq en el servicio maestro.',
+    'groq_modelo': 'Configura en el servicio maestro un modelo GPT-OSS de Groq compatible.',
     'sin_evento': 'Vincular el evento de esta cita o guardar la nota del psicólogo.',
 }
 
@@ -57,7 +58,7 @@ def filtrar(params):
     qs = qs.annotate(estado_visual=Case(
         When(modalidad='Presencial', registro_llegada='No Vino', then=Value('revision_manual')),
         When(tiene_trabajos=True, estado_proceso__isnull=True, then=Value('completado')),
-        When(estado_proceso='pendiente', manual_proceso=False, then=Value('sin_solicitud')),
+        When(estado_proceso='pendiente', manual_proceso=False, fecha__lt=motor.INICIO_AUTOMATICO, then=Value('sin_solicitud')),
         default=Coalesce('estado_proceso',Value('sin_solicitud')),output_field=CharField()))
     for key, lookup in [('fecha','fecha'), ('desde','fecha__gte'), ('hasta','fecha__lte'), ('creada','fecha_creacion__date')]:
         if params.get(key):
@@ -89,7 +90,7 @@ def fila(cita):
     trabajos = {t.etapa: t for t in cita.trabajos_proceso.all()}
     pendiente = next((trabajos[e] for e in motor.ETAPAS if e in trabajos and trabajos[e].estado != 'completado'), None)
     estado = pendiente.estado if pendiente else 'completado' if trabajos else 'sin_solicitud'
-    if pendiente and estado == 'pendiente' and not pendiente.manual:
+    if pendiente and estado == 'pendiente' and not pendiente.manual and cita.fecha < motor.INICIO_AUTOMATICO:
         estado = 'sin_solicitud'
     edad = max(0, int((timezone.now()-motor.inicio(cita)).total_seconds()/3600))
     no_vino = cita.modalidad == 'Presencial' and cita.registro_llegada == 'No Vino'
@@ -101,7 +102,8 @@ def fila(cita):
         'servicio': cita.get_tipo_sesion_display(), 'modalidad': cita.modalidad, 'asistencia': cita.registro_llegada,
         'confirmacion': 'Enviada' if cita.correo_confirmacion_enviado else 'Sin evidencia de envío',
         'fecha': f'{cita.fecha} {cita.hora:%H:%M}', 'creada': timezone.localtime(cita.fecha_creacion).isoformat(),
-        'estado': estado, 'estado_label': LABELS[estado], 'edad': edad, 'dias': (timezone.localdate() - cita.fecha).days, 'prioridad': 'Alta' if edad >=48 or estado in ('bloqueado','revision_manual') else 'Normal',
+        'estado': estado, 'estado_label': 'Lista para el maestro' if estado == 'pendiente' and not pendiente.manual else LABELS[estado],
+        'edad': edad, 'dias': (timezone.localdate() - cita.fecha).days, 'prioridad': 'Alta' if edad >=48 or estado in ('bloqueado','revision_manual') else 'Normal',
         'actualizado': max((t.actualizado.isoformat() for t in trabajos.values()), default=None),
         'siguiente': 'Revisar inasistencia' if no_vino else 'Selecciona una acción' if estado == 'sin_solicitud' else ETIQUETAS[pendiente.etapa] if pendiente else 'Entregas completas',
         'mensaje': pendiente.mensaje if pendiente else '', 'elegible': motor.elegible(cita),
@@ -149,6 +151,65 @@ def citas_de_prueba(request):
     ]})
 
 
+def _evidencia_envios():
+    reinicio = EstadoFlujoSesion.objects.filter(cita_id=OuterRef('pk'), datos_clinicos__has_key='reinicio_documental')
+    evidencia = {}
+    for tipo in ('paciente', 'psicologo'):
+        reportes = ReporteClinicoPDF.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, correo_enviado=True)
+        logs = LogEnvioReporteIPP.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, resultado='Exitoso')
+        evidencia['envio_' + tipo] = Exists(reportes) | (Exists(logs) & ~Exists(reinicio))
+    return evidencia
+
+
+def _actividad_automatica(ahora, modo):
+    senal = ControlOrquestador.objects.filter(pk=motor.SENAL_MAESTRO).first()
+    pasos = TrabajoProceso.objects.filter(cita_id=OuterRef('pk'), version=1)
+    orden = Case(*[When(etapa=etapa, then=i) for i, etapa in enumerate(motor.ETAPAS)], output_field=IntegerField())
+    abiertos = pasos.exclude(estado='completado').order_by(orden)
+    citas = motor.candidatas_automaticas().exclude(Exists(pasos.filter(manual=True))).annotate(
+        fase=Subquery(abiertos.values('etapa')[:1]), situacion=Subquery(abiertos.values('estado')[:1]),
+        reintento=Subquery(abiertos.values('proximo_intento')[:1]), explicacion=Subquery(abiertos.values('mensaje')[:1]),
+        **_evidencia_envios(),
+    )
+    en_hora = motor.citas_automaticas(ahora)
+    citas = citas.annotate(grupo=Case(
+        When(envio_paciente=True, envio_psicologo=True, then=Value('entregadas')),
+        When(situacion='procesando', then=Value('en_curso')),
+        When(Q(situacion__in=['bloqueado', 'revision_manual']) | Q(reporte_enviado=True), then=Value('error')),
+        When(situacion__in=['espera_dependencia', 'espera_reintento'], then=Value('espera_material')),
+        When(en_hora, then=Value('en_cola')),
+        default=Value('espera_hora'), output_field=CharField(),
+    ))
+    ordenes = {'en_curso': ('fecha', 'hora', 'pk'), 'en_cola': ('fecha', 'hora', 'pk'),
+               'espera_hora': ('fecha', 'hora', 'pk'), 'espera_material': ('reintento', 'pk'),
+               'entregadas': ('-fecha', '-hora', '-pk'), 'error': ('-fecha', '-hora', '-pk')}
+    conteos = {grupo: total for grupo, total in citas.values('grupo').annotate(total=Count('pk')).values_list('grupo', 'total')}
+    grupos = {}
+    for grupo, ordenar in ordenes.items():
+        muestras = []
+        if conteos.get(grupo):
+            for cita in citas.filter(grupo=grupo).only('fecha', 'hora', 'reporte_enviado').order_by(*ordenar)[:4]:
+                mensaje = cita.explicacion or ''
+                if grupo == 'error' and cita.reporte_enviado and not mensaje:
+                    mensaje = 'La cita tiene una entrega previa por verificar.'
+                muestras.append({'id': cita.pk, 'etapa': ETIQUETAS.get(cita.fase, ''), 'mensaje': mensaje,
+                    'proximo': motor.hora_revision(cita) if grupo == 'espera_hora' else cita.reintento if grupo == 'espera_material' else None})
+        grupos[grupo] = {'total': conteos.get(grupo, 0), 'citas': muestras}
+    conectado = bool(senal and senal.vence and senal.vence > ahora)
+    if grupos['en_curso']['total'] and conectado:
+        estado = 'procesando'
+    elif not modo:
+        estado = 'manual'
+    elif not conectado:
+        estado = 'sin_senal'
+    elif senal.token != 'groq_listo':
+        estado = 'sin_groq'
+    else:
+        estado = 'esperando'
+    return {'estado': estado, 'grupos': grupos,
+            'senal': senal.vence - motor.VIGENCIA_SENAL if senal and senal.vence else None}
+
+
 @never_cache
 @solo_admin
 @require_POST
@@ -177,6 +238,7 @@ def simular_cita(request, cita_id):
         return JsonResponse({'mensaje': f'El servidor tuvo un error en esta etapa. Referencia {referencia}.'}, status=500)
 
 
+@never_cache
 @solo_admin
 def datos(request):
     try:
@@ -187,15 +249,11 @@ def datos(request):
         terminadas = ejecuciones.count()
         exitos = ejecuciones.filter(estado='completado').count()
         medidas = ejecuciones.aggregate(duracion=Avg('duracion_ms'), resolucion=Avg('resolucion_ms'))
-        control = ControlOrquestador.objects.filter(clave='maestro', vence__gt=timezone.now()).exists()
+        ahora = timezone.now()
+        automatico = motor.modo_automatico()
+        control = ControlOrquestador.objects.filter(clave='maestro', vence__gt=ahora).exists()
         ultimo_intento = EjecucionProceso.objects.order_by('-pk').values_list('inicio', flat=True).first()
-        entregado = {}
-        reinicio = EstadoFlujoSesion.objects.filter(cita_id=OuterRef('pk'), datos_clinicos__has_key='reinicio_documental')
-        for tipo in ('paciente', 'psicologo'):
-            reportes = ReporteClinicoPDF.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, correo_enviado=True)
-            logs = LogEnvioReporteIPP.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, resultado='Exitoso')
-            entregado[tipo] = Exists(reportes) | (Exists(logs) & ~Exists(reinicio))
-        conteo = qs.annotate(envio_paciente=entregado['paciente'], envio_psicologo=entregado['psicologo'])
+        conteo = qs.annotate(**_evidencia_envios())
         enviada = Q(envio_paciente=True, envio_psicologo=True)
         problema = (Q(estado_visual__in=['bloqueado', 'revision_manual', 'espera_reintento']) |
                     (Q(estado_visual='espera_dependencia') & ~Q(error_proceso__in=['', 'pausa_manual'])))
@@ -205,7 +263,8 @@ def datos(request):
             'paginas':pagina.paginator.num_pages, 'actualizado':timezone.localtime().isoformat(), 'activo':motor.activo(),
             'capacidad':1, 'ejecucion_activa':control,
             'ultimo_intento':ultimo_intento,
-            'modo':'automatico' if motor.modo_automatico() else 'manual', 'resumen_citas':estados,
+            'modo':'automatico' if automatico else 'manual', 'resumen_citas':estados,
+            'actividad_automatica': _actividad_automatica(ahora, automatico),
             'kpi': {'ejecuciones':terminadas, 'exitos':exitos, 'incidencias':terminadas-exitos,
                 'tasa':round(100*exitos/terminadas,1) if terminadas else None, **medidas},
             'servicios':list(qs.values('tipo_sesion').annotate(total=Count('pk')).order_by('-total')),
@@ -247,7 +306,7 @@ def ejecutar_cita_real(request, cita_id):
     cita = Cita.objects.filter(pk=cita_id).first()
     if not cita or not motor.elegible(cita) or not cita.psicologo_id:
         return JsonResponse({'mensaje': 'La cita debe estar confirmada o completada, con psicólogo y sin inasistencia.'}, status=409)
-    if motor.inicio(cita) + timedelta(hours=1) > timezone.now():
+    if motor.inicio(cita) + motor.DURACION_CITA > timezone.now():
         return JsonResponse({'mensaje': 'La cita todavía está dentro de su horario programado.'}, status=409)
     estado = motor.solicitar_documental(cita, request.user, alcance, proveedor=proveedor)
     mensajes = {
@@ -271,7 +330,7 @@ def cambiar_modo(request):
         return JsonResponse({'mensaje': 'El motor está desactivado.'}, status=409)
     if modo == 'automatico' and not motor.automatico_disponible():
         return JsonResponse({'mensaje': 'El envío clínico automático está desactivado.'}, status=409)
-    ControlOrquestador.objects.update_or_create(clave='modo', defaults={'token': modo})
+    ControlOrquestador.objects.update_or_create(clave=motor.MODO_AUTOMATICO, defaults={'token': modo})
     return JsonResponse({'modo': modo})
 
 

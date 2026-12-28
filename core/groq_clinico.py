@@ -7,6 +7,7 @@ from groq import APIError, Groq
 from . import gemini_clinico as formato
 from .texto_documental import limpiar_meet, seguimiento_paciente
 
+MODELOS = ('openai/gpt-oss-120b', 'openai/gpt-oss-20b')
 
 class ErrorGroq(formato.ErrorGemini):
     pass
@@ -16,11 +17,25 @@ def modelo():
     return os.getenv('HOPE_GROQ_MODELO', 'openai/gpt-oss-120b')
 
 
+def _autorizado():
+    return os.getenv('HOPE_GROQ_CLINICO_AUTORIZADO') == '1' and bool(os.getenv('GROQ_API_KEY', '').strip())
+
+
+def configurado():
+    return _autorizado() and modelo() in MODELOS
+
+
+def requerir_autorizacion():
+    if not _autorizado():
+        raise ErrorGroq('groq_no_autorizado', 'El maestro necesita una cuenta Groq habilitada para datos clínicos.',
+                        'espera_dependencia')
+    if modelo() not in MODELOS:
+        raise ErrorGroq('groq_modelo', 'Selecciona un modelo GPT-OSS de Groq compatible con JSON estricto.',
+                        'espera_dependencia')
+
+
 def generar(cita, material, nota, *, transcripcion=''):
-    if os.getenv('HOPE_GROQ_CLINICO_AUTORIZADO') != '1' or not os.getenv('GROQ_API_KEY'):
-        raise ErrorGroq('groq_no_autorizado', 'El maestro necesita una cuenta Groq habilitada para datos clínicos.')
-    if modelo() not in ('openai/gpt-oss-120b', 'openai/gpt-oss-20b'):
-        raise ErrorGroq('groq_modelo', 'Selecciona un modelo GPT-OSS de Groq compatible con JSON estricto.')
+    requerir_autorizacion()
     nombres = (cita.paciente.get_full_name(), cita.psicologo.usuario.get_full_name())
     material = limpiar_meet(material, nombres)
     transcripcion = limpiar_meet(transcripcion, nombres)
@@ -52,6 +67,10 @@ def generar(cita, material, nota, *, transcripcion=''):
         'En objetivo_tarea separa los acuerdos de las tareas aún por confirmar. En las recomendaciones del '
         'paciente incluye solo acciones acordadas en sesión.'
     )
+    if 'nota_profesional_misma_cita' in contexto:
+        instruccion += (' En bitacora devuelve exclusivamente el complemento respaldado por el material actual. '
+                        'Si un campo ya está cubierto en la nota profesional, déjalo vacío. Usa la nota y '
+                        'el complemento para redactar el reporte profesional.')
     try:
         with Groq(api_key=os.environ['GROQ_API_KEY'], timeout=105, max_retries=0) as cliente:
             respuesta = cliente.chat.completions.create(
@@ -76,6 +95,9 @@ def generar(cita, material, nota, *, transcripcion=''):
         datos = formato.validar(datos, con_nota)
     except (ValueError, TypeError, AttributeError, formato.ErrorGemini):
         raise ErrorGroq('ia_invalida', 'Groq no devolvió una bitácora estructurada completa.', 'espera_reintento') from None
-    datos['paciente'] = seguimiento_paciente('\n\n'.join(filter(None, (transcripcion, material))),
-                                             formato.nota_campos(nota))
+    anterior = formato.nota_campos(nota)
+    if con_nota:
+        datos['bitacora'] = {campo: '' if valor == limpiar_meet(anterior[campo], nombres) else valor
+                             for campo, valor in datos['bitacora'].items()}
+    datos['paciente'] = seguimiento_paciente('\n\n'.join(filter(None, (transcripcion, material))), anterior)
     return datos

@@ -27,7 +27,12 @@ ETAPAS = ('meet', 'lectura', 'ia', 'escritura', 'ipp', 'sintesis_paciente',
           'sintesis_psicologo', 'pdf_paciente', 'pdf_psicologo', 'correo_paciente', 'correo_psicologo')
 ESPERAS = (15, 60, 360, 1440)
 INICIO_AUTOMATICO = date(2027, 1, 1)
-TIEMPO_HASTA_REVISION = timedelta(hours=1, minutes=90)
+DURACION_CITA = timedelta(hours=1)
+ESPERA_TRAS_CIERRE = timedelta(minutes=90)
+TIEMPO_HASTA_REVISION = DURACION_CITA + ESPERA_TRAS_CIERRE
+MODO_AUTOMATICO = 'modo_2027'
+SENAL_MAESTRO = 'senal_maestro'
+VIGENCIA_SENAL = timedelta(minutes=3)
 
 
 def activo():
@@ -35,12 +40,11 @@ def activo():
 
 
 def automatico_disponible():
-    # El modo automático requiere un proveedor autorizado para la práctica clínica.
-    return False
+    return activo()
 
 
 def modo_automatico():
-    return automatico_disponible() and ControlOrquestador.objects.filter(clave='modo', token='automatico').exists()
+    return automatico_disponible() and not ControlOrquestador.objects.filter(clave=MODO_AUTOMATICO, token='manual').exists()
 
 
 def citas_automaticas(ahora):
@@ -60,6 +64,19 @@ def hora_revision(cita):
 
 def elegible(cita):
     return cita.estado in ('Confirmada', 'Completada') and cita.registro_llegada != 'No Vino'
+
+
+def candidatas_automaticas():
+    return Cita.objects.filter(fecha__gte=INICIO_AUTOMATICO, estado__in=['Confirmada', 'Completada'],
+                               psicologo__isnull=False).exclude(registro_llegada='No Vino')
+
+
+def registrar_senal_maestro(ahora):
+    estado = 'groq_listo' if groq.configurado() else 'groq_pendiente'
+    umbral = ahora + VIGENCIA_SENAL - timedelta(seconds=15)
+    if not ControlOrquestador.objects.filter(clave=SENAL_MAESTRO, token=estado, vence__gt=umbral).exists():
+        ControlOrquestador.objects.update_or_create(clave=SENAL_MAESTRO,
+            defaults={'token': estado, 'vence': ahora + VIGENCIA_SENAL})
 
 
 def nota_valida(cita):
@@ -120,7 +137,8 @@ def solicitar_documental(cita, usuario, etapa='completo', *, proveedor=None):
     if any(t.error == 'entrega_incierta' for t in bloqueados):
         return 'entrega_incierta'
     estado, _ = EstadoFlujoSesion.objects.select_for_update().get_or_create(cita=cita)
-    anterior = estado.datos_clinicos.get('proveedor_documental', 'documental')
+    anterior = estado.datos_clinicos.get('proveedor_documental') or (
+        'groq' if cita.fecha >= INICIO_AUTOMATICO else 'documental')
     proveedor = proveedor or anterior
     if enviados and proveedor != anterior:
         return 'proveedor_fijado'
@@ -159,7 +177,7 @@ def _comprobar_token(trabajo, token):
 
 
 def _leer_presencial(cita, estado, trabajo, token):
-    from .transcripcion_audio import _extraer_fragmento
+    from .transcripcion_audio import _extraer_fragmento, _transcribir
 
     grabacion = GrabacionSesion.objects.filter(cita=cita).first()
     if not grabacion:
@@ -168,13 +186,19 @@ def _leer_presencial(cita, estado, trabajo, token):
         return grabacion.transcripcion
     if not grabacion.audio:
         raise Incidencia('sin_grabacion', 'Falta el audio de la cita.', 'espera_dependencia')
+    groq.requerir_autorizacion()
     progreso = estado.datos_clinicos.get('audio_orquestador', {})
     version = grabacion.audio.name
     if progreso.get('version') != version:
         progreso = {'version': version, 'paso': 0, 'texto': ''}
     paso = progreso['paso']
-    wav, total, final = _extraer_fragmento(grabacion, paso)
-    texto = gemini.transcribir(wav) if total else ''
+    if paso >= 720:
+        raise Incidencia('audio_extenso', 'La grabación excede el límite de transcripción.', 'revision_manual')
+    try:
+        wav, total, final = _extraer_fragmento(grabacion, paso)
+    except FileNotFoundError:
+        raise Incidencia('audio_no_disponible', 'El maestro no tiene acceso al audio guardado.', 'espera_dependencia') from None
+    texto = _transcribir(wav) if total else ''
     with transaction.atomic():
         vigente = GrabacionSesion.objects.select_for_update().get(pk=grabacion.pk)
         if vigente.audio.name != version:
@@ -193,7 +217,7 @@ def _leer_presencial(cita, estado, trabajo, token):
     if final and not progreso['texto'].strip():
         raise Incidencia('audio_sin_texto', 'El audio no produjo una transcripción utilizable.', 'revision_manual')
     if not final:
-        raise Incidencia('audio_en_curso', 'Transcripción en curso. Se retomará desde el siguiente fragmento.', 'espera_dependencia')
+        raise Incidencia('audio_en_curso', f'Transcripción en curso. Fragmentos leídos: {paso + 1}.', 'espera_dependencia')
     return progreso['texto']
 
 
@@ -208,16 +232,12 @@ def _clasificar_documentos(adjuntos):
     return grupos
 
 
-def _documentos_de_sesion(cita, *, documental=False, proveedor=None):
+def _documentos_de_sesion(cita, proveedor):
     grupos = _clasificar_documentos(flujo._leer_meet(cita))
-    if documental and (grupos['notas de Gemini'] or (proveedor == 'groq' and grupos['transcripción'])):
+    if grupos['notas de Gemini'] or (proveedor == 'groq' and grupos['transcripción']):
         return grupos
-    faltantes = [tipo for tipo, adjuntos in grupos.items() if not adjuntos]
-    if documental:
-        faltantes = ['notas de Gemini']
-    if faltantes:
-        raise Incidencia('sin_documentos', 'Pendiente en Meet: ' + ' y '.join(faltantes) + '.', 'espera_dependencia')
-    return grupos
+    faltante = 'las notas o la transcripción de Meet' if proveedor == 'groq' else 'las notas de Meet'
+    raise Incidencia('sin_documentos', f'Esperando {faltante} de esta cita.', 'espera_dependencia')
 
 
 def _datos_documentales(texto, nota, *, nota_importada=False):
@@ -240,109 +260,90 @@ def _datos_documentales(texto, nota, *, nota_importada=False):
     }
 
 
-def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
+def _etapa_clinica(cita, nota, estado, trabajo, token, proveedor):
     etapa = trabajo.etapa
-    clave_revision = 'documental' if documental else 'gemini'
-    clave_pendiente = clave_revision + '_pendiente'
-    proveedor = estado.datos_clinicos.get('proveedor_documental', 'documental') if documental else 'gemini'
     if etapa == 'meet':
         if cita.modalidad == 'Presencial':
             return {'omitido': 'Fuente presencial. Se usará Grabaciones de Sesiones.'}
-        if documental and not cita.id_evento_google and nota_valida(cita):
+        if trabajo.manual and not cita.id_evento_google and nota_valida(cita):
             return {'detalle': 'Se usará la nota guardada del psicólogo.'}
         if not cita.id_evento_google:
             raise Incidencia('sin_evento', 'Falta el evento de Google de esta cita.', 'espera_dependencia')
-        grupos = _documentos_de_sesion(cita, documental=documental, proveedor=proveedor)
-        if documental:
-            fuente = 'el documento de notas' if grupos['notas de Gemini'] else 'la transcripción'
-            return {'detalle': f'Google Calendar confirmó {fuente} de esta sesión.'}
-        return {'adjuntos': sum(len(adjuntos) for adjuntos in grupos.values())}
+        grupos = _documentos_de_sesion(cita, proveedor)
+        fuente = 'el documento de notas' if grupos['notas de Gemini'] else 'la transcripción'
+        return {'detalle': f'Google Calendar confirmó {fuente} de esta sesión.'}
     if etapa == 'lectura':
         fuente = 'grabacion_presencial' if cita.modalidad == 'Presencial' else 'google_meet'
         detalle_documental = 'Material de esta cita leído con el acceso privado de HOPE.'
-        texto_guardado = (estado.datos_clinicos.get('texto_documental') if documental else
-                          estado.texto_notas if estado.fuente == fuente else '')
+        texto_guardado = estado.datos_clinicos.get('texto_documental')
         falta_transcripcion_groq = (proveedor == 'groq' and cita.modalidad != 'Presencial'
                                     and 'transcripcion_groq' not in estado.datos_clinicos)
         if not texto_guardado or falta_transcripcion_groq:
             transcripcion = ''
-            if documental and cita.modalidad == 'Presencial':
+            if cita.modalidad == 'Presencial':
                 grabacion = GrabacionSesion.objects.filter(cita=cita).first()
                 if grabacion and grabacion.transcripcion.strip() and not grabacion.transcripcion_anterior:
                     texto = grabacion.transcripcion
+                elif not trabajo.manual:
+                    texto = _leer_presencial(cita, estado, trabajo, token)
                 elif nota_valida(cita):
                     return {'detalle': 'Se usará la nota guardada del psicólogo.'}
                 else:
                     raise Incidencia('revision_audio', 'Falta una transcripción o una nota guardada del psicólogo.', 'espera_dependencia')
-            elif cita.modalidad == 'Presencial':
-                texto = _leer_presencial(cita, estado, trabajo, token)
-            elif documental and not cita.id_evento_google and nota_valida(cita):
+                detalle_documental = 'Se leyó la transcripción de la grabación presencial.'
+            elif trabajo.manual and not cita.id_evento_google and nota_valida(cita):
                 return {'detalle': 'Se usará la nota guardada del psicólogo.'}
             else:
-                grupos = _documentos_de_sesion(cita, documental=documental, proveedor=proveedor)
-                if documental:
-                    if not grupos['notas de Gemini']:
-                        texto = flujo._leer_documentos(grupos['transcripción'])
-                        detalle_documental = 'Se leyó la transcripción privada de la cita.'
-                    elif grupos['transcripción']:
-                        texto = flujo._leer_documentos(grupos['notas de Gemini'])
-                        try:
-                            transcripcion = flujo._leer_documentos(grupos['transcripción'])
-                            detalle_documental = 'Se leyeron las notas y la transcripción privada de esta cita.'
-                        except flujo.PasoBloqueado:
-                            detalle_documental = 'El documento de notas se leyó. La transcripción separada no se pudo abrir.'
-                    else:
-                        texto = flujo._leer_documentos(grupos['notas de Gemini'])
-                        detalle_documental = 'Se leyó el documento privado de notas. La transcripción separada es opcional.'
+                grupos = _documentos_de_sesion(cita, proveedor)
+                if not grupos['notas de Gemini']:
+                    texto = flujo._leer_documentos(grupos['transcripción'])
+                    detalle_documental = 'Se leyó la transcripción privada de la cita.'
+                elif grupos['transcripción']:
+                    texto = flujo._leer_documentos(grupos['notas de Gemini'])
+                    try:
+                        transcripcion = flujo._leer_documentos(grupos['transcripción'])
+                        detalle_documental = 'Se leyeron las notas y la transcripción privada de esta cita.'
+                    except flujo.PasoBloqueado:
+                        detalle_documental = 'El documento de notas se leyó. La transcripción separada no se pudo abrir.'
                 else:
-                    texto = '\n\n'.join(f'{tipo.capitalize()}\n{flujo._leer_documentos(adjuntos)}'
-                                        for tipo, adjuntos in grupos.items())
+                    texto = flujo._leer_documentos(grupos['notas de Gemini'])
+                    detalle_documental = 'Se leyó el documento privado de notas de esta cita.'
             _comprobar_token(trabajo, token)
-            if documental:
-                estado.datos_clinicos['texto_documental'] = texto[:60_000]
-                if proveedor == 'groq':
-                    estado.datos_clinicos['transcripcion_groq'] = transcripcion[:120_000]
-                estado.save(update_fields=('datos_clinicos', 'actualizado'))
-            else:
-                estado.texto_notas, estado.fuente = texto, fuente
-                estado.save(update_fields=('texto_notas', 'fuente', 'actualizado'))
-        if documental:
-            return {'detalle': detalle_documental, 'origen': fuente}
-        return {'origen': fuente}
+            estado.datos_clinicos['texto_documental'] = texto[:60_000] if fuente == 'google_meet' else texto[:120_000]
+            if proveedor == 'groq':
+                estado.datos_clinicos['transcripcion_groq'] = transcripcion[:120_000]
+            estado.save(update_fields=('datos_clinicos', 'actualizado'))
+        return {'detalle': detalle_documental, 'origen': fuente}
     if etapa == 'ia':
-        texto = estado.datos_clinicos.get('texto_documental', '') if documental else estado.texto_notas
-        if not texto.strip() and not (documental and nota_valida(cita)):
+        texto = estado.datos_clinicos.get('texto_documental', '')
+        if not texto.strip() and not (trabajo.manual and nota_valida(cita)):
             raise Incidencia('sin_material', 'Esta cita todavía no tiene material de la sesión.', 'espera_dependencia')
         firma = gemini.firma_nota(nota)
-        revision = estado.datos_clinicos.get(clave_revision, {})
-        nota_importada = documental and revision.get('firma') == firma and (
+        revision = estado.datos_clinicos.get('documental') or estado.datos_clinicos.get('gemini', {})
+        nota_importada = revision.get('firma') == firma and (
             revision.get('nota_importada') or revision.get('estado') == 'Nota incorporada desde la fuente de la cita.')
         if proveedor == 'groq':
             transcripcion = estado.datos_clinicos.get('transcripcion_groq', '')
             datos = groq.generar(cita, texto, None if nota_importada else nota, transcripcion=transcripcion)
-        elif documental:
+        else:
             nombres = (cita.paciente.get_full_name(), cita.psicologo.usuario.get_full_name())
             texto = limpiar_meet(texto, nombres)
             if not texto and not nota_valida(cita):
                 raise Incidencia('sin_material', 'El documento de esta cita contiene solo encabezados y avisos de Meet.',
                                  'espera_dependencia')
             datos = _datos_documentales(texto, nota, nota_importada=nota_importada)
-        else:
-            datos = gemini.generar(cita, texto, nota)
         _comprobar_token(trabajo, token)
-        estado.datos_clinicos[clave_pendiente] = {'firma': firma, 'datos': datos, 'nota_importada': bool(nota_importada)}
+        estado.datos_clinicos['documental_pendiente'] = {'firma': firma, 'datos': datos, 'nota_importada': bool(nota_importada)}
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
         if proveedor == 'groq':
             return {'proveedor': 'Groq', 'modelo': groq.modelo(),
                     'detalle': f'Groq preparó la bitácora y los reportes con {groq.modelo()}.'}
-        if documental:
-            return {'detalle': 'Check-In preparado a partir del material real de la cita.'}
-        return {'proveedor': 'Gemini', 'detalle': 'Gemini completó la revisión.'}
+        return {'detalle': 'Check-In preparado a partir del material real de la cita.'}
     with transaction.atomic():
         Cita.objects.select_for_update().get(pk=cita.pk)
         _comprobar_token(trabajo, token)
         nota = HistorialClinico.objects.select_for_update().filter(cita=cita).first()
-        pendiente = estado.datos_clinicos.get(clave_pendiente)
+        pendiente = estado.datos_clinicos.get('documental_pendiente')
         if not pendiente or pendiente['firma'] != gemini.firma_nota(nota):
             TrabajoProceso.objects.filter(cita=cita, version=trabajo.version, etapa='ia').update(
                 estado='pendiente', proximo_intento=timezone.now(), intentos=0,
@@ -360,21 +361,18 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
         elif not (nota.notas_sesion or '').strip() and not datos['bitacora']['notas_sesion']:
             raise Incidencia('nota_manual', 'El profesional dejó una nota parcial sin descripción de la sesión.', 'espera_dependencia')
         complemento = {c: v for c, v in datos['bitacora'].items() if v} if manual else {}
-        resultado = ('Revisado por IA, con complemento' if complemento else
-                     'Revisado por IA, sin aportes nuevos' if manual else 'Bitácora generada por IA')
-        if documental:
+        if proveedor == 'groq':
+            resultado = ('Revisado por IA, con complemento' if complemento else
+                         'Revisado por IA, sin aportes nuevos' if manual else 'Bitácora generada con Groq.')
+        else:
             resultado = ('Nota del psicólogo conservada con anexo de la fuente.' if complemento else
                          'Nota del psicólogo conservada.' if manual else 'Nota incorporada desde la fuente de la cita.')
-        if proveedor == 'groq':
-            resultado = 'Procesado con Groq. Nota del psicólogo conservada.' if manual else 'Bitácora generada con Groq.'
-        estado.datos_clinicos[clave_revision] = {
+        estado.datos_clinicos['documental'] = {
             'firma': gemini.firma_nota(nota), 'estado': resultado, 'complemento': complemento,
             'paciente': datos['paciente'], 'psicologo': datos['psicologo'],
+            'nota_importada': not manual or pendiente.get('nota_importada', False), 'proveedor': proveedor,
         }
-        if documental:
-            estado.datos_clinicos[clave_revision]['nota_importada'] = not manual or pendiente.get('nota_importada', False)
-            estado.datos_clinicos[clave_revision]['proveedor'] = proveedor
-        estado.datos_clinicos.pop(clave_pendiente, None)
+        estado.datos_clinicos.pop('documental_pendiente', None)
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
     return {'detalle': resultado}
 
@@ -395,8 +393,12 @@ def ejecutar(trabajo, token):
         Cita.objects.filter(pk=cita.pk).update(reporte_enviado=True)
         return {'omitido': 'Entregas acreditadas'}
     estado, _ = EstadoFlujoSesion.objects.get_or_create(cita=cita)
-    documental = bool(trabajo.manual and estado.datos_clinicos.get('manual_documental'))
-    flujo_actual = documental or cita.fecha >= INICIO_AUTOMATICO
+    proveedor = None
+    if trabajo.manual and estado.datos_clinicos.get('manual_documental'):
+        proveedor = estado.datos_clinicos.get('proveedor_documental', 'documental')
+    elif cita.fecha >= INICIO_AUTOMATICO:
+        proveedor = 'groq'
+    flujo_actual = proveedor is not None
     if etapa in ETAPAS[:4] and not flujo_actual and nota_valida(cita):
         return {'omitido': 'Nota existente conservada'}
     if etapa in ETAPAS[:4] and not flujo_actual and not nota_valida(cita):
@@ -406,7 +408,7 @@ def ejecutar(trabajo, token):
             and ControlOrquestador.objects.filter(clave='google', token='bloqueado').exists()):
         raise Incidencia('google_pausado', 'Conexión Google pausada. Corregir acceso y solicitar reactivación.')
     if flujo_actual and etapa in ETAPAS[:4]:
-        resultado = _etapa_2027(cita, nota, estado, trabajo, token, documental=documental)
+        resultado = _etapa_clinica(cita, nota, estado, trabajo, token, proveedor)
         if resultado is None:
             raise Incidencia('nota_actualizada', 'HOPE revisará de nuevo la nota actualizada.', 'espera_dependencia')
         return resultado
@@ -452,8 +454,7 @@ def ejecutar(trabajo, token):
                     setattr(nota, campo, estado.datos_clinicos.get(campo, ''))
             nota.save(update_fields=list(flujo.CAMPOS))
         return {'conservado': True}
-    revision = estado.datos_clinicos.get('documental' if documental else 'gemini', {})
-    proveedor = estado.datos_clinicos.get('proveedor_documental', 'documental') if documental else None
+    revision = estado.datos_clinicos.get('documental') or estado.datos_clinicos.get('gemini', {})
     desarrollo_complementario = flujo_actual and revision.get('complemento', {}).get('notas_sesion')
     if not (nota_valida(cita) or desarrollo_complementario):
         raise Incidencia('nota_manual', 'Falta nota clínica válida.', 'espera_dependencia')
@@ -472,7 +473,7 @@ def ejecutar(trabajo, token):
     if destinatario in enviados:
         return {'omitido': 'Destinatario con entrega acreditada'}
     pdf = flujo._pdfs(cita).get(destinatario)
-    if documental and pdf:
+    if flujo_actual and pdf:
         datos_pdf = pdf.datos_ia_snapshot or {}
         if datos_pdf.get('origen_documental') != huella or datos_pdf.get('proveedor_documental', 'documental') != proveedor:
             pdf = None
@@ -485,7 +486,7 @@ def ejecutar(trabajo, token):
         if flujo_actual and not tiene_ipp:
             datos.update(ipp_valor=None, ipp_delta=None, dims=[], evolucion=[],
                          gauge_offset=None, gauge_offset_psi=None, mood_valor=None)
-        if documental:
+        if flujo_actual:
             datos['origen_documental'] = huella
             datos['proveedor_documental'] = proveedor
         # Persist only JSON-safe template data, not response objects.
@@ -589,8 +590,10 @@ def procesar(trabajo):
         estado = 'revision_manual'
     demora = ESPERAS[min(max(trabajo.intentos-1, 0), len(ESPERAS)-1)]
     if estado == 'espera_dependencia':
-        demora = 1 if codigo in ('audio_en_curso', 'nota_actualizada') else 60
+        demora = 1 if codigo == 'nota_actualizada' else 60
     proximo = fin + timedelta(minutes=demora, seconds=random.uniform(0, 30))
+    if codigo == 'audio_en_curso':
+        proximo = fin + timedelta(seconds=5)
     if retry_after:
         proximo = max(proximo, fin+timedelta(seconds=retry_after))
     with transaction.atomic():
@@ -629,6 +632,7 @@ def correr(limite=25, segundos=240, cita_id=None):
         control.save()
     total, reloj = 0, time.monotonic()
     try:
+        registrar_senal_maestro(ahora)
         automatico = modo_automatico()
         if cita_id is None:
             lote = SolicitudLoteSesion.objects.select_related('cita', 'responsable').order_by(
@@ -645,8 +649,8 @@ def correr(limite=25, segundos=240, cita_id=None):
                 estado=recuperado, proximo_intento=ahora, vence=None)
             EjecucionProceso.objects.filter(token=viejo.token, fin__isnull=True).update(fin=ahora, estado=recuperado, error='ejecucion_interrumpida')
         if automatico and cita_id is None:
-            nuevas = Cita.objects.filter(citas_automaticas(ahora), estado__in=['Confirmada', 'Completada'],
-                trabajos_proceso__isnull=True).exclude(modalidad='Presencial', registro_llegada='No Vino')
+            nuevas = candidatas_automaticas().filter(citas_automaticas(ahora), trabajos_proceso__isnull=True,
+                                                     reporte_enviado=False)
             for cita in nuevas.order_by('fecha', 'hora', 'pk')[:limite]:
                 registrar(cita)
         orden = Case(*[When(etapa=e, then=i) for i,e in enumerate(ETAPAS)], output_field=IntegerField())
@@ -657,8 +661,7 @@ def correr(limite=25, segundos=240, cita_id=None):
         else:
             pendientes = pendientes.filter(Q(manual=True) | Q(cita_id__in=Cita.objects.filter(
                 citas_automaticas(ahora)).values('pk')))
-        pendientes = pendientes.filter(cita__estado__in=['Confirmada','Completada']).exclude(
-            cita__modalidad='Presencial', cita__registro_llegada='No Vino')
+        pendientes = pendientes.filter(cita__estado__in=['Confirmada','Completada']).exclude(cita__registro_llegada='No Vino')
         from .models import EvaluacionSesionPaciente, RespuestaFormularioOrganica
         ipp = EvaluacionSesionPaciente.objects.filter(cita_id=OuterRef('cita_id'), paciente_id=OuterRef('cita__paciente_id')).exclude(respuestas_ipp={})
         legacy_ipp = RespuestaFormularioOrganica.objects.filter(cita_id=OuterRef('cita_id'), paciente_id=OuterRef('cita__paciente_id')).exclude(respuestas={})
@@ -693,6 +696,7 @@ def correr(limite=25, segundos=240, cita_id=None):
                 trabajo = TrabajoProceso.objects.get(cita_id=pk, etapa=etapa, version=1)
                 if trabajo.estado == 'completado':
                     continue
+                registrar_senal_maestro(timezone.now())
                 if not procesar(trabajo):
                     break
                 total += 1

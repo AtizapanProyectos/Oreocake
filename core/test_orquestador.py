@@ -16,6 +16,7 @@ from . import orquestador as motor
 @override_settings(ORQUESTADOR_ACTIVO=True, EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class OrquestadorTests(TestCase):
     def setUp(self):
+        ControlOrquestador.objects.create(clave=motor.MODO_AUTOMATICO, token='manual')
         self.admin=User.objects.create_user('admin',is_superuser=True)
         self.pac=User.objects.create_user('pac',email='p@example.test')
         UsuarioPerfil.objects.create(usuario=self.pac,nombre='Paciente ficticio')
@@ -317,8 +318,7 @@ class OrquestadorTests(TestCase):
         self.assertFalse(motor.SolicitudLoteSesion.objects.exists())
         self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
 
-    @patch('core.orquestador.automatico_disponible', return_value=True)
-    def test_selector_persiste_y_automatico_excluye_citas_de_2026_y_futuras(self, habilitado):
+    def test_selector_persiste_y_automatico_excluye_citas_de_2026_y_futuras(self):
         self.cita.fecha = motor.INICIO_AUTOMATICO - timedelta(days=1)
         self.cita.save(update_fields=['fecha'])
         futura = Cita.objects.create(paciente=self.pac, psicologo=self.doc,
