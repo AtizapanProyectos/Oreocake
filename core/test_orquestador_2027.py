@@ -13,7 +13,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from . import gemini_clinico as gemini, orquestador as motor
+from . import gemini_clinico as gemini, groq_clinico as groq, orquestador as motor
 from .models import (Cita, ControlOrquestador, EsquemaHorarioPsicologo, EstadoFlujoSesion,
                      GrabacionSesion, HistorialClinico, HorarioPersonalizadoDia, PerfilPsicologo,
                      LogEnvioReporteIPP, ReporteClinicoPDF, RespuestaFormularioOrganica, TrabajoProceso)
@@ -115,7 +115,64 @@ class Orquestador2027Tests(TestCase):
         self.assertEqual(grabacion.transcripcion, 'Primer fragmento.\nSegundo fragmento.')
         self.assertEqual([llamada.args[1] for llamada in extraer.call_args_list], [0, 1])
         self.assertEqual(transcribir.call_count, 2)
+        self.assertEqual([llamada.kwargs['api_key'] for llamada in transcribir.call_args_list], ['prueba-local'] * 2)
         self.assertEqual(len(mail.outbox), 2)
+
+    @patch.dict('os.environ', {'GROQ_API_KEY': 'ficticia-1', 'GROQ_API_KEY_2': 'ficticia-2', 'GROQ_API_KEY_3': 'ficticia-3'})
+    def test_rotacion_persiste_por_cita_y_salta_claves_no_configuradas(self):
+        citas = [self.cita] + [Cita.objects.create(paciente=self.paciente,
+            fecha=self.cita.fecha, hora=time(hora)) for hora in range(9, 14)]
+        self.assertEqual([groq.clave_para_cita(cita) for cita in citas[:4]],
+                         ['ficticia-1', 'ficticia-2', 'ficticia-3', 'ficticia-1'])
+        self.assertEqual(groq.clave_para_cita(citas[1]), 'ficticia-2')
+        asignaciones = dict(ControlOrquestador.objects.filter(clave__startswith='groq_cita_').values_list('clave', 'token'))
+        self.assertEqual(asignaciones, {f'groq_cita_{cita.pk}': str(turno) for cita, turno in zip(citas, (1, 2, 3, 1))})
+        with patch.dict('os.environ', {'GROQ_API_KEY_2': '', 'GROQ_API_KEY_3': ''}):
+            self.assertEqual(groq.clave_para_cita(citas[4]), 'ficticia-1')
+            with self.assertRaises(groq.ErrorGroq) as error:
+                groq.clave_para_cita(citas[1])
+            self.assertEqual(error.exception.codigo, 'groq_clave_ausente')
+        self.assertEqual(groq.clave_para_cita(citas[5]), 'ficticia-2')
+
+    @patch.dict('os.environ', {'GROQ_API_KEY': 'ficticia-1', 'GROQ_API_KEY_2': 'ficticia-2', 'GROQ_API_KEY_3': '',
+                               'HOPE_GROQ_CLINICO_AUTORIZADO': '1', 'HOPE_GROQ_MODELO': 'openai/gpt-oss-120b'})
+    @patch('core.groq_clinico.Groq')
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    def test_limite_de_org_pausa_manual_y_automatico_sin_rotar_clave(self, logo, pdf, cliente):
+        import httpx
+        from groq import RateLimitError
+
+        self.cita.modalidad, self.cita.id_evento_google = 'En línea', 'evento-automatico'
+        self.cita.save(update_fields=['modalidad', 'id_evento_google'])
+        manual = Cita.objects.create(paciente=self.paciente, psicologo=self.doctor, fecha=date(2026, 12, 27),
+                                     hora=time(8), modalidad='En línea', id_evento_google='evento-manual')
+        ahora = motor.hora_revision(self.cita)
+        respuesta = SimpleNamespace(choices=[
+            SimpleNamespace(finish_reason='stop', message=SimpleNamespace(content=json.dumps(self.respuesta())))])
+        http = httpx.Response(429, headers={'Retry-After': '120'}, request=httpx.Request('POST', 'https://example.test'))
+        llamada = cliente.return_value.__enter__.return_value.chat.completions.create
+        llamada.side_effect = [RateLimitError('Carga de prueba', response=http, body=None), respuesta, respuesta]
+        with patch('core.flujo_clinico._leer_meet', return_value=[{'title': 'Notas de Gemini', 'fileId': 'notas-prueba'}]), \
+                patch('core.flujo_clinico._leer_documentos', return_value='Texto ficticio.'), \
+                patch('core.orquestador.timezone.now') as reloj:
+            reloj.return_value = ahora
+            motor.solicitar_documental(manual, self.admin, proveedor='groq')
+            motor.correr()
+            self.assertEqual(llamada.call_count, 1)
+            estados = TrabajoProceso.objects.filter(cita__in=[manual, self.cita], etapa='ia')
+            self.assertEqual(list(estados.values_list('error', flat=True)), ['groq_limite', 'groq_limite'])
+            self.assertEqual(set(estados.values_list('proximo_intento', flat=True)), {ahora + timedelta(seconds=120)})
+            actividad = self.client.get(reverse('orquestacion_datos')).json()['actividad_automatica']
+            self.assertEqual(actividad['estado'], 'groq_en_espera')
+            reloj.return_value += timedelta(seconds=119)
+            motor.correr()
+            self.assertEqual(llamada.call_count, 1)
+            reloj.return_value += timedelta(seconds=1)
+            motor.correr()
+        self.assertEqual([registro.kwargs['api_key'] for registro in cliente.call_args_list],
+                         ['ficticia-1', 'ficticia-1', 'ficticia-2'])
+        self.assertEqual(ReporteClinicoPDF.objects.filter(cita__in=[manual, self.cita], correo_enviado=True).count(), 4)
 
     @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-ficticio')
     @patch('core.views._obtener_logo_base64', return_value='')

@@ -23,6 +23,7 @@
    const estados = {
      procesando: 'Procesando una cita', esperando: 'Esperando citas', manual: 'Automático en pausa',
      sin_senal: 'Sin señal reciente del maestro', sin_groq: 'Falta configurar Groq en el maestro',
+     groq_en_espera: `Groq en pausa hasta ${fmt(actividad.groq_reanuda)} CDMX`,
    };
    const indicador = $('oc-auto-estado');
    if (indicador.textContent !== estados[actividad.estado]) indicador.textContent = estados[actividad.estado];

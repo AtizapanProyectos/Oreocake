@@ -51,6 +51,7 @@
 .oc-auto-estado[data-estado="procesando"]::before {animation:oc-pulso 1.8s infinite;}
 .oc-automatico .oc-auto-estado:is([data-estado="procesando"],[data-estado="esperando"]) {background:#d9eee4; color:#1d6148;}
 .oc-automatico .oc-auto-estado:is([data-estado="sin_senal"],[data-estado="sin_groq"]) {background:#fae6de; color:#923c29;}
+.oc-automatico .oc-auto-estado[data-estado="groq_en_espera"] {background:#fff3cd; color:#704d03;}
 .oc-auto-grupos {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:12px;}
 .oc-auto-grupo {--estado:#798c86; border:1px solid var(--line); border-top:3px solid var(--estado); border-radius:12px; background:white; padding:12px 14px;}
 .oc-auto-grupo.en_curso {--estado:#3d6796;}

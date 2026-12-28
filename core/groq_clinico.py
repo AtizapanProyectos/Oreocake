@@ -1,37 +1,100 @@
-"""Síntesis clínica de Groq para solicitudes manuales."""
+"""Síntesis clínica de Groq y credenciales del maestro."""
+from datetime import timedelta
 import json
 import os
 
+from django.db import transaction
+from django.utils import timezone
 from groq import APIError, Groq
 
 from . import gemini_clinico as formato
+from .models import ControlOrquestador
 from .texto_documental import limpiar_meet, seguimiento_paciente
 
 MODELOS = ('openai/gpt-oss-120b', 'openai/gpt-oss-20b')
+VARIABLES_GROQ = ('GROQ_API_KEY', 'GROQ_API_KEY_2', 'GROQ_API_KEY_3')
+ROTACION = 'groq_rotacion'
+
 
 class ErrorGroq(formato.ErrorGemini):
-    pass
+    def __init__(self, codigo, mensaje, estado='bloqueado', *, reintentar_en=None):
+        super().__init__(codigo, mensaje, estado)
+        self.reintentar_en = reintentar_en
 
 
 def modelo():
     return os.getenv('HOPE_GROQ_MODELO', 'openai/gpt-oss-120b')
 
 
-def _autorizado():
-    return os.getenv('HOPE_GROQ_CLINICO_AUTORIZADO') == '1' and bool(os.getenv('GROQ_API_KEY', '').strip())
+def _claves():
+    return {turno: clave for turno, variable in enumerate(VARIABLES_GROQ, 1)
+            if (clave := os.getenv(variable, '').strip())}
 
 
 def configurado():
-    return _autorizado() and modelo() in MODELOS
+    return os.getenv('HOPE_GROQ_CLINICO_AUTORIZADO') == '1' and bool(_claves()) and modelo() in MODELOS
 
 
 def requerir_autorizacion():
-    if not _autorizado():
+    if os.getenv('HOPE_GROQ_CLINICO_AUTORIZADO') != '1' or not _claves():
         raise ErrorGroq('groq_no_autorizado', 'El maestro necesita una cuenta Groq habilitada para datos clínicos.',
                         'espera_dependencia')
     if modelo() not in MODELOS:
         raise ErrorGroq('groq_modelo', 'Selecciona un modelo GPT-OSS de Groq compatible con JSON estricto.',
                         'espera_dependencia')
+
+
+def _pausa_de_groq(hasta):
+    return ErrorGroq('groq_limite', 'Groq alcanzó un límite de la organización. La cita queda en espera.',
+                     'espera_reintento', reintentar_en=hasta)
+
+
+def error_de_limite(error):
+    if getattr(error, 'status_code', None) != 429:
+        return None
+    respuesta = getattr(error, 'response', None)
+    try:
+        segundos = max(1, int(respuesta.headers.get('Retry-After', '60'))) if respuesta is not None else 60
+    except (OverflowError, ValueError, TypeError):
+        segundos = 60
+    ahora = timezone.now()
+    try:
+        hasta = ahora + timedelta(seconds=segundos)
+    except OverflowError:
+        hasta = ahora + timedelta(seconds=60)
+    with transaction.atomic():
+        control, _ = ControlOrquestador.objects.select_for_update().get_or_create(clave=ROTACION)
+        if control.vence and control.vence > hasta:
+            hasta = control.vence
+        control.vence = hasta
+        control.save(update_fields=['vence'])
+    return _pausa_de_groq(hasta)
+
+
+def clave_para_cita(cita, *, opcional=False):
+    claves = _claves()
+    if not claves and opcional:
+        return None
+    if not claves:
+        raise ErrorGroq('groq_no_autorizado', 'Faltan las credenciales de Groq en el maestro.', 'espera_dependencia')
+    asignacion = f'groq_cita_{cita.pk}'
+    with transaction.atomic():
+        control, _ = ControlOrquestador.objects.select_for_update().get_or_create(clave=ROTACION)
+        if control.vence and control.vence > timezone.now():
+            raise _pausa_de_groq(control.vence)
+        existente = ControlOrquestador.objects.filter(clave=asignacion).values_list('token', flat=True).first()
+        if existente:
+            turno = int(existente)
+            if turno not in claves:
+                raise ErrorGroq('groq_clave_ausente', f'Restaura {VARIABLES_GROQ[turno - 1]} en el maestro para continuar esta cita.',
+                                'espera_dependencia')
+        else:
+            ultimo = int(control.token or 0)
+            turno = next((disponible for disponible in claves if disponible > ultimo), next(iter(claves)))
+            ControlOrquestador.objects.create(clave=asignacion, token=str(turno))
+            control.token = str(turno)
+            control.save(update_fields=['token'])
+    return claves[turno]
 
 
 def generar(cita, material, nota, *, transcripcion=''):
@@ -72,7 +135,7 @@ def generar(cita, material, nota, *, transcripcion=''):
                         'Si un campo ya está cubierto en la nota profesional, déjalo vacío. Usa la nota y '
                         'el complemento para redactar el reporte profesional.')
     try:
-        with Groq(api_key=os.environ['GROQ_API_KEY'], timeout=105, max_retries=0) as cliente:
+        with Groq(api_key=clave_para_cita(cita), timeout=105, max_retries=0) as cliente:
             respuesta = cliente.chat.completions.create(
                 model=modelo(), messages=[{'role': 'system', 'content': instruccion},
                                           {'role': 'user', 'content': entrada}],
@@ -82,6 +145,9 @@ def generar(cita, material, nota, *, transcripcion=''):
                         'required': list(propiedades), 'additionalProperties': False}}},
             )
     except APIError as error:
+        limite = error_de_limite(error)
+        if limite:
+            raise limite from None
         estado = 'bloqueado' if getattr(error, 'status_code', None) in (400, 401, 403, 404) else 'espera_reintento'
         raise ErrorGroq('groq_servicio', 'Groq no completó la síntesis clínica. Revisa la integración.', estado) from None
     try:

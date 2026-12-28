@@ -198,7 +198,13 @@ def _leer_presencial(cita, estado, trabajo, token):
         wav, total, final = _extraer_fragmento(grabacion, paso)
     except FileNotFoundError:
         raise Incidencia('audio_no_disponible', 'El maestro no tiene acceso al audio guardado.', 'espera_dependencia') from None
-    texto = _transcribir(wav) if total else ''
+    try:
+        texto = _transcribir(wav, api_key=groq.clave_para_cita(cita)) if total else ''
+    except Exception as exc:
+        limite = groq.error_de_limite(exc)
+        if limite:
+            raise limite from None
+        raise
     with transaction.atomic():
         vigente = GrabacionSesion.objects.select_for_update().get(pk=grabacion.pk)
         if vigente.audio.name != version:
@@ -431,7 +437,8 @@ def ejecutar(trabajo, token):
     if etapa == 'ia':
         if not estado.datos_clinicos:
             telemetria = {}
-            datos = views._generar_bitacora_con_ia_de_texto(estado.texto_notas, cita.paciente.first_name, telemetria)
+            datos = views._generar_bitacora_con_ia_de_texto(estado.texto_notas, cita.paciente.first_name, telemetria,
+                                                          groq_api_key=groq.clave_para_cita(cita, opcional=True))
             if not isinstance(datos, dict) or not all(isinstance(datos.get(c), str) for c in flujo.CAMPOS) or not datos['notas_sesion'].strip():
                 raise Incidencia('ia_invalida', 'La IA no produjo una nota válida.', 'espera_reintento')
             _comprobar_token(trabajo, token)
@@ -482,7 +489,8 @@ def ejecutar(trabajo, token):
             return {'datos': pdf.datos_ia_snapshot, 'huella': huella}
         construir = views._construir_datos_checkin_paciente if destinatario == 'paciente' else views._construir_datos_checkin_psicologo
         datos = (construir(cita.paciente, cita=cita, datos_gemini=revision[destinatario],
-                           ipp_no_registrado=not tiene_ipp) if flujo_actual else construir(cita.paciente, cita=cita))
+                           ipp_no_registrado=not tiene_ipp) if flujo_actual else construir(
+                               cita.paciente, cita=cita, groq_api_key=groq.clave_para_cita(cita, opcional=True)))
         if flujo_actual and not tiene_ipp:
             datos.update(ipp_valor=None, ipp_delta=None, dims=[], evolucion=[],
                          gauge_offset=None, gauge_offset_psi=None, mood_valor=None)
@@ -557,10 +565,14 @@ def procesar(trabajo):
     comienzo = time.monotonic()
     resultado, codigo, mensaje, estado = {}, '', '', 'completado'
     retry_after = None
+    reintentar_en = None
     try:
         resultado = ejecutar(trabajo, token)
     except Incidencia as exc:
         codigo, mensaje, estado = exc.codigo, exc.mensaje, exc.estado
+    except groq.ErrorGroq as exc:
+        codigo, mensaje, estado = exc.codigo, exc.mensaje, exc.estado
+        reintentar_en = exc.reintentar_en
     except gemini.ErrorGemini as exc:
         codigo, mensaje, estado = exc.codigo, exc.mensaje, exc.estado
     except flujo.PasoBloqueado as exc:
@@ -586,7 +598,7 @@ def procesar(trabajo):
     fin = timezone.now()
     if estado == 'completado':
         mensaje = resultado.get('omitido') or resultado.get('detalle') or 'Etapa completada.'
-    if estado == 'espera_reintento' and trabajo.intentos >= (2 if codigo == 'ia_invalida' else 5):
+    if estado == 'espera_reintento' and not reintentar_en and trabajo.intentos >= (2 if codigo == 'ia_invalida' else 5):
         estado = 'revision_manual'
     demora = ESPERAS[min(max(trabajo.intentos-1, 0), len(ESPERAS)-1)]
     if estado == 'espera_dependencia':
@@ -596,6 +608,8 @@ def procesar(trabajo):
         proximo = fin + timedelta(seconds=5)
     if retry_after:
         proximo = max(proximo, fin+timedelta(seconds=retry_after))
+    if reintentar_en:
+        proximo = max(reintentar_en, fin + timedelta(seconds=1))
     with transaction.atomic():
         actual = TrabajoProceso.objects.select_for_update().get(pk=trabajo.pk)
         if actual.token != token or actual.estado != 'procesando' or not actual.vence or actual.vence <= fin:

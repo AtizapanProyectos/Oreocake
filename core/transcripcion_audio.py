@@ -67,9 +67,9 @@ def _extraer_fragmento(grabacion, paso):
     return salida.getvalue(), len(pcm), len(pcm) < SEGUNDOS * BYTES_SEGUNDO
 
 
-def _transcribir(wav):
+def _transcribir(wav, *, api_key=None):
     from groq import Groq
-    with Groq(api_key=os.environ['GROQ_API_KEY'], timeout=20, max_retries=0) as cliente:
+    with Groq(api_key=api_key or os.environ['GROQ_API_KEY'], timeout=20, max_retries=0) as cliente:
         resultado = cliente.audio.transcriptions.create(
             file=('fragmento.wav', wav), model='whisper-large-v3-turbo',
             language='es', response_format='json', temperature=0,

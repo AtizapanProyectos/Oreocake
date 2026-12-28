@@ -69,6 +69,15 @@ autorizada, `HOPE_GROQ_CLINICO_AUTORIZADO=1` y opcionalmente `HOPE_GROQ_MODELO`.
 El modelo predeterminado es `openai/gpt-oss-120b`. Si faltan la habilitación o la clave,
 la etapa queda bloqueada con un diagnóstico en el panel.
 
+En **Orquesta Hope** puedes agregar también `GROQ_API_KEY_2` y `GROQ_API_KEY_3` como
+secretos de la misma organización autorizada. Una sola clave sigue siendo suficiente.
+El maestro asigna la siguiente clave configurada al iniciar el trabajo de Groq de una
+cita manual o automática. Usa la misma clave para transcripciones, síntesis y reintentos
+de esa cita. Solo guarda el número de la clave asignada. Si una de las variables se
+retira, las citas ya asignadas que aún la necesitan esperan a que se restaure.
+Las tres claves comparten los límites de la organización. Ante un `429`, el maestro
+pausa las llamadas a Groq por el plazo de `Retry-After` y refleja la espera en el panel.
+
 La llamada opcional usa un ejercicio universitario fijo. La cita seleccionada, sus
 identificadores, notas y grabaciones quedan fuera de esa solicitud. La clave solo activa
 esta prueba. El proceso maestro no necesita estas variables.

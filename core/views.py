@@ -3889,14 +3889,14 @@ def _extraer_texto_de_google_doc(file_url, creds=None):
     return _leer_documentos([{'fileUrl': file_url}])
 
 
-def _generar_bitacora_con_ia_de_texto(texto_notas, paciente_nombre="", telemetria=None):
+def _generar_bitacora_con_ia_de_texto(texto_notas, paciente_nombre="", telemetria=None, *, groq_api_key=None):
     """
     Llama a Groq para estructurar las notas/resumen de Google Meet en los 5 campos clínicos.
     28/10/2026: parámetro opcional `telemetria` (dict) para el monitoreo de automatización;
     si se provee, se llena con modelo, tokens y no cambia el comportamiento.
     """
     from groq import Groq
-    client = Groq(api_key=os.environ.get("GROQ_API_KEY"), timeout=45, max_retries=0)
+    client = Groq(api_key=groq_api_key or os.environ.get("GROQ_API_KEY"), timeout=45, max_retries=0)
 
     prompt_instrucciones = (
         f"Eres un psicólogo clínico supervisor y experto. A continuación tienes las notas de sesión y/o resumen "
@@ -3936,6 +3936,12 @@ def _generar_bitacora_con_ia_de_texto(texto_notas, paciente_nombre="", telemetri
                 pass
         return _extraer_json_groq(texto_respuesta)
     except Exception as e_groq:
+        if groq_api_key:
+            from .groq_clinico import error_de_limite
+            limite = error_de_limite(e_groq)
+            if limite:
+                raise limite from None
+            raise
         err_str = str(e_groq)
         # Si da 429 (límite de velocidad en 120b) o timeout, usamos Llama 3.3 70B como respaldo inmediato
         if "429" in err_str or "rate_limit" in err_str.lower() or "limit" in err_str.lower():
@@ -6972,7 +6978,7 @@ def _historial_ipp_checkin(registros, paciente, cita, respuesta):
     return list(registros.order_by('-fecha_respuesta')[:3])
 
 
-def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False):
+def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False, groq_api_key=None):
     """
     Construye el diccionario de datos del Reporte de Check-In (versión paciente).
     """
@@ -7129,10 +7135,10 @@ def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None,
         "{\"objetivo_tarea\": \"...\", \"recomendaciones\": \"...\"}"
     )
 
-    groq_api_key = os.environ.get("GROQ_API_KEY") if datos_gemini is None else None
-    if groq_api_key:
+    clave = (groq_api_key or os.environ.get("GROQ_API_KEY")) if datos_gemini is None else None
+    if clave:
         try:
-            client = Groq(api_key=groq_api_key, timeout=45, max_retries=0)
+            client = Groq(api_key=clave, timeout=45, max_retries=0)
             response = client.chat.completions.create(
                 model="llama-3.3-70b-versatile",
                 messages=[{"role": "user", "content": prompt}],
@@ -7146,7 +7152,12 @@ def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None,
             objetivo_tarea = _ajustar_texto_a_longitud_exacta(raw_obj if raw_obj else objetivo_tarea_fallback, 765)
             recomendaciones = _ajustar_texto_a_longitud_exacta(raw_rec if raw_rec else recomendaciones_fallback, 765)
         except Exception as e:
-            logging.getLogger(__name__).warning(f"Aviso en llamada a Groq IA (paciente): {e}. Usando redacción clínica de respaldo.")
+            if groq_api_key:
+                from .groq_clinico import error_de_limite
+                limite = error_de_limite(e)
+                if limite:
+                    raise limite from None
+            logging.getLogger(__name__).warning('Síntesis Groq del reporte de paciente: %s. Usando el texto registrado.', type(e).__name__)
             objetivo_tarea = _ajustar_texto_a_longitud_exacta(objetivo_tarea_fallback, 765)
             recomendaciones = _ajustar_texto_a_longitud_exacta(recomendaciones_fallback, 765)
     else:
@@ -7180,7 +7191,7 @@ def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None,
     }
 
 
-def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False):
+def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None, ipp_no_registrado=False, groq_api_key=None):
     perfil_paciente = getattr(paciente, 'perfil', None)
     psicologo_asignado = getattr(perfil_paciente, 'psicologo_asignado', None)
 
@@ -7371,10 +7382,10 @@ def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None
         "{\"como_llegaste_hope\": \"...\", \"apoyo_ultima_sesion\": \"...\", \"objetivo_tarea\": \"...\", \"recomendaciones\": \"...\"}"
     )
 
-    groq_api_key = os.environ.get("GROQ_API_KEY") if datos_gemini is None else None
-    if groq_api_key:
+    clave = (groq_api_key or os.environ.get("GROQ_API_KEY")) if datos_gemini is None else None
+    if clave:
         try:
-            client = Groq(api_key=groq_api_key, timeout=45, max_retries=0)
+            client = Groq(api_key=clave, timeout=45, max_retries=0)
             response = client.chat.completions.create(
                 model="llama-3.3-70b-versatile",
                 messages=[{"role": "user", "content": prompt}],
@@ -7393,7 +7404,12 @@ def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None
             objetivo_tarea = _ajustar_texto_a_longitud_exacta(raw_obj if raw_obj else objetivo_tarea_fallback, 780)
             recomendaciones = _ajustar_texto_a_longitud_exacta(raw_rec if raw_rec else recomendaciones_fallback, 780)
         except Exception as e:
-            logging.getLogger(__name__).warning(f"Aviso en llamada a Groq IA (psicólogo): {e}. Usando redacción clínica de respaldo.")
+            if groq_api_key:
+                from .groq_clinico import error_de_limite
+                limite = error_de_limite(e)
+                if limite:
+                    raise limite from None
+            logging.getLogger(__name__).warning('Síntesis Groq del reporte profesional: %s. Usando el texto registrado.', type(e).__name__)
             como_llegaste_hope = _ajustar_texto_a_longitud_exacta(como_llegaste_fallback, 800)
             apoyo_ultima_sesion = _ajustar_texto_a_longitud_exacta(apoyo_fallback, 700)
             objetivo_tarea = _ajustar_texto_a_longitud_exacta(objetivo_tarea_fallback, 780)

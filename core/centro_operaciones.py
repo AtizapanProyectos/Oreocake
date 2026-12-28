@@ -16,7 +16,7 @@ from .models import (Cita, TrabajoProceso, EjecucionProceso, EstadoFlujoSesion, 
                      LogEnvioReporteIPP, ReporteClinicoPDF)
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
-from . import gemini_clinico as gemini, prueba_orquestador as pruebas
+from . import gemini_clinico as gemini, groq_clinico as groq, prueba_orquestador as pruebas
 
 LABELS = {'sin_solicitud': 'Sin solicitud', 'pendiente': 'Solicitud registrada',
           'espera_dependencia': 'En preparación', 'espera_reintento': 'Reintento programado',
@@ -42,6 +42,8 @@ ACCIONES = {
     'sin_grabacion': 'Vincular el audio de la cita en Grabaciones de Sesiones.',
     'gemini_clinico_no_disponible': 'El flujo real espera una integración autorizada para este uso.',
     'groq_no_autorizado': 'Verifica la autorización y la clave de Groq en el servicio maestro.',
+    'groq_clave_ausente': 'Restaura en el maestro la variable asignada a esta cita.',
+    'groq_limite': 'El maestro retomará esta cita al terminar la espera indicada por Groq.',
     'groq_modelo': 'Configura en el servicio maestro un modelo GPT-OSS de Groq compatible.',
     'sin_evento': 'Vincular el evento de esta cita o guardar la nota del psicólogo.',
 }
@@ -163,6 +165,7 @@ def _evidencia_envios():
 
 def _actividad_automatica(ahora, modo):
     senal = ControlOrquestador.objects.filter(pk=motor.SENAL_MAESTRO).first()
+    pausa_groq = ControlOrquestador.objects.filter(pk=groq.ROTACION, vence__gt=ahora).values_list('vence', flat=True).first()
     pasos = TrabajoProceso.objects.filter(cita_id=OuterRef('pk'), version=1)
     orden = Case(*[When(etapa=etapa, then=i) for i, etapa in enumerate(motor.ETAPAS)], output_field=IntegerField())
     abiertos = pasos.exclude(estado='completado').order_by(orden)
@@ -204,9 +207,11 @@ def _actividad_automatica(ahora, modo):
         estado = 'sin_senal'
     elif senal.token != 'groq_listo':
         estado = 'sin_groq'
+    elif pausa_groq:
+        estado = 'groq_en_espera'
     else:
         estado = 'esperando'
-    return {'estado': estado, 'grupos': grupos,
+    return {'estado': estado, 'grupos': grupos, 'groq_reanuda': pausa_groq,
             'senal': senal.vence - motor.VIGENCIA_SENAL if senal and senal.vence else None}
 
 
