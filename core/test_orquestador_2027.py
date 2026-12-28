@@ -258,6 +258,7 @@ class Orquestador2027Tests(TestCase):
         self.cita.save(update_fields=['modalidad', 'id_evento_google'])
         nota = self.respuesta()
         nota['bitacora'] = {campo: f'Contenido registrado para {campo}.' for campo in gemini.CAMPOS}
+        nota['bitacora']['recomendaciones'] += '\n\n\n\nMantener el acuerdo de la sesión.'
         nota['paciente']['recomendaciones'] = 'Texto sugerido por la IA que queda fuera de la versión del paciente.'
         completions = cliente.return_value.__enter__.return_value.chat.completions
         completions.create.return_value.choices = [
@@ -268,19 +269,26 @@ class Orquestador2027Tests(TestCase):
         transcripcion = {'title': 'Transcripción', 'fileId': 'transcripcion'}
         with patch('core.orquestador.timezone.now', return_value=motor.hora_revision(self.cita)), \
                 patch('core.flujo_clinico._leer_meet', return_value=[notas, transcripcion]), \
-                patch('core.flujo_clinico._leer_documentos', side_effect=['Notas ficticias.', 'Transcripción ficticia.']):
+                patch('core.flujo_clinico._leer_documentos', side_effect=[
+                    'dic 27, 2026\nSesión HOPE: Ejemplo\nNotas ficticias.\nRevisa las notas de Gemini para asegurarte.',
+                    'Transcripción ficticia. Acordaron anotar las emociones del día.']):
             self.assertEqual(self.client.post(cita_real, {'proveedor': 'gemini'}).status_code, 400)
             self.assertEqual(self.client.post(cita_real, {'proveedor': 'groq'}).status_code, 202)
             motor.correr()
         argumentos = completions.create.call_args.kwargs
         self.assertEqual(argumentos['model'], 'openai/gpt-oss-120b')
+        self.assertEqual(argumentos['reasoning_effort'], 'high')
+        self.assertFalse(argumentos['include_reasoning'])
         self.assertTrue(argumentos['response_format']['json_schema']['strict'])
         self.assertIn('Transcripción ficticia', argumentos['messages'][1]['content'])
+        self.assertNotIn('Revisa las notas de Gemini', argumentos['messages'][1]['content'])
         guardada = HistorialClinico.objects.get(cita=self.cita)
         self.assertEqual(guardada.como_llega, nota['bitacora']['como_llega'])
-        self.assertEqual(guardada.recomendaciones, nota['bitacora']['recomendaciones'])
+        self.assertEqual(guardada.recomendaciones, nota['bitacora']['recomendaciones'].replace('\n\n\n\n', '\n\n'))
         self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
         self.assertNotIn(nota['paciente']['recomendaciones'], pdf.call_args_list[0].args[0])
+        self.assertIn('el registro de emociones', pdf.call_args_list[0].args[0])
+        self.assertIn('qué fue fácil o difícil', pdf.call_args_list[0].args[0])
         self.assertEqual(len(mail.outbox), 2)
 
     @patch.dict('os.environ', {'GROQ_API_KEY': 'solo-pruebas', 'HOPE_GROQ_CLINICO_AUTORIZADO': '0'})
@@ -377,7 +385,11 @@ class Orquestador2027Tests(TestCase):
                  'Notas privadas del desarrollo\nRegistró el contexto de sus emociones.\n'
                  '¿Qué se llevó de la sesión?\nIdentificó una situación concreta.\n'
                  'Cierre y recomendaciones\nAl cierre acordaron el seguimiento.\n'
-                 'Próximos pasos\n* Revisar el registro.')
+                 'Próximos pasos\nPersona Ejemplo Ficticia\n* Revisar el registro.\n\n\n'
+                 '¿Quieres ver más? Ver las notas completas\n\n\n'
+                 'Revisa las notas de Gemini para asegurarte de que sean precisas.\n'
+                 'dic 27, 2026\nSesión HOPE: Ejemplo\nInvitado ejemplo@example.com\n'
+                 'Archivos adjuntos Sesión HOPE: Ejemplo\nRegistros de la reunión Transcripción')
         respuesta = Response()
         respuesta.status_code = 200
         respuesta.headers['Content-Type'] = 'text/plain'
@@ -396,7 +408,12 @@ class Orquestador2027Tests(TestCase):
         self.assertIn('acordaron el seguimiento', datos['bitacora']['como_se_va'])
         self.assertIn('por confirmar', datos['bitacora']['recomendaciones'])
         self.assertIn('\n\nPara revisión profesional', datos['psicologo']['apoyo_ultima_sesion'])
-        self.assertEqual(datos['paciente']['recomendaciones'], '')
+        recomendacion = datos['bitacora']['recomendaciones']
+        self.assertIn('* Revisar el registro.', recomendacion)
+        for pie in ('Persona Ejemplo Ficticia', '¿Quieres ver más?', 'Revisa las notas', 'Archivos adjuntos'):
+            self.assertNotIn(pie, recomendacion)
+        self.assertIn('próxima consulta', datos['paciente']['recomendaciones'])
+        self.assertIn('una pregunta', datos['paciente']['objetivo_tarea'])
         self.assertLessEqual(len(datos['psicologo']['apoyo_ultima_sesion']), 700)
 
     def test_reinicio_3130_archiva_la_importacion_sin_borrar_fuentes_ni_ipp(self):
@@ -441,6 +458,33 @@ class Orquestador2027Tests(TestCase):
         self.assertEqual(estado.datos_clinicos['texto_documental'], 'Notas de fuente.')
         self.assertEqual(estado.adjuntos, [{'fileId': 'notas-originales'}])
         self.assertEqual(estado.datos_clinicos['reinicio_documental']['reportes'][0]['archivo'], 'archivo-anterior.pdf')
+
+        segundo_reinicio = import_module('core.migrations.0097_reprocesar_checkin_3130').reiniciar
+        nota_groq = HistorialClinico.objects.create(cita=cita, paciente=self.paciente, psicologo=self.doctor,
+                                                   notas_sesion='Registro generado con Groq.')
+        firma = gemini.firma_nota(nota_groq)
+        estado.datos_clinicos['documental'] = {'firma': firma, 'estado': 'Bitácora generada con Groq.'}
+        estado.datos_clinicos['proveedor_documental'] = 'groq'
+        estado.save(update_fields=['datos_clinicos'])
+        nuevo = ReporteClinicoPDF.objects.create(cita=cita, paciente=self.paciente, psicologo=self.doctor,
+            tipo_destinatario='paciente', archivo_pdf='archivo-groq.pdf', correo_enviado=True,
+            datos_ia_snapshot={'origen_documental': firma, 'proveedor_documental': 'groq'})
+        trabajos.filter(etapa='correo_paciente').update(error='entrega_incierta')
+        segundo_reinicio(apps, editor)
+        self.assertTrue(HistorialClinico.objects.filter(pk=nota_groq.pk).exists())
+        trabajos.filter(etapa='correo_paciente').update(error='')
+        segundo_reinicio(apps, editor)
+        segundo_reinicio(apps, editor)
+        estado.refresh_from_db()
+        self.assertEqual(len(estado.datos_clinicos['historial_reinicios_documentales']), 1)
+        self.assertEqual(estado.datos_clinicos['reinicio_documental']['reportes'][0]['archivo'], 'archivo-groq.pdf')
+        self.assertEqual(estado.datos_clinicos['texto_documental'], 'Notas de fuente.')
+        self.assertEqual(estado.datos_clinicos['proveedor_documental'], 'groq')
+        self.assertEqual(estado.adjuntos, [{'fileId': 'notas-originales'}])
+        self.assertFalse(ReporteClinicoPDF.objects.filter(pk=nuevo.pk).exists())
+        self.assertFalse(HistorialClinico.objects.filter(pk=nota_groq.pk).exists())
+        self.assertTrue(RespuestaFormularioOrganica.objects.filter(pk=ipp.pk).exists())
+        self.assertFalse(trabajos.filter(habilitado=True).exists())
 
     def test_comida_en_bloque_personalizado_y_modalidad_inicial(self):
         dia = self.inicio.date() + timedelta(days=14)

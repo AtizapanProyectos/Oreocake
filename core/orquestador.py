@@ -21,7 +21,7 @@ from .models import (Cita, EstadoFlujoSesion, HistorialClinico, ReporteClinicoPD
                      TrabajoProceso, EjecucionProceso, ControlOrquestador,
                      GrabacionSesion)
 from . import flujo_clinico as flujo, gemini_clinico as gemini, groq_clinico as groq
-from .texto_documental import apoyo_revision, distribuir_nota, limitar, texto_unicode
+from .texto_documental import apoyo_revision, distribuir_nota, limitar, limpiar_meet, seguimiento_paciente, texto_unicode
 
 ETAPAS = ('meet', 'lectura', 'ia', 'escritura', 'ipp', 'sintesis_paciente',
           'sintesis_psicologo', 'pdf_paciente', 'pdf_psicologo', 'correo_paciente', 'correo_psicologo')
@@ -232,7 +232,7 @@ def _datos_documentales(texto, nota, *, nota_importada=False):
     aprendizaje = limitar(campos['aprendizaje_paciente'], 765)
     return {
         'bitacora': bitacora,
-        'paciente': {'objetivo_tarea': aprendizaje, 'recomendaciones': recomendaciones},
+        'paciente': seguimiento_paciente(texto, campos),
         'psicologo': {'como_llegaste_hope': limitar(campos['como_llega'] or bitacora['como_llega'], 800),
                       'apoyo_ultima_sesion': '\n\n'.join(filter(None, (apoyo, seguimiento))),
                       'objetivo_tarea': aprendizaje or limitar(bitacora['aprendizaje_paciente'], 780),
@@ -319,9 +319,13 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
             revision.get('nota_importada') or revision.get('estado') == 'Nota incorporada desde la fuente de la cita.')
         if proveedor == 'groq':
             transcripcion = estado.datos_clinicos.get('transcripcion_groq', '')
-            material = f'Notas de la sesión:\n{texto}\n\nTranscripción de Meet:\n{transcripcion}' if transcripcion else texto
-            datos = groq.generar(cita, material, None if nota_importada else nota)
+            datos = groq.generar(cita, texto, None if nota_importada else nota, transcripcion=transcripcion)
         elif documental:
+            nombres = (cita.paciente.get_full_name(), cita.psicologo.usuario.get_full_name())
+            texto = limpiar_meet(texto, nombres)
+            if not texto and not nota_valida(cita):
+                raise Incidencia('sin_material', 'El documento de esta cita contiene solo encabezados y avisos de Meet.',
+                                 'espera_dependencia')
             datos = _datos_documentales(texto, nota, nota_importada=nota_importada)
         else:
             datos = gemini.generar(cita, texto, nota)

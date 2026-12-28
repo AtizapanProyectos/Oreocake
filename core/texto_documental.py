@@ -29,6 +29,15 @@ _HERRAMIENTAS = (
     (r'\b(?:registro de pensamientos|autorregistro)\b', 'el registro de pensamientos'),
     (r'\bactivaci[oó]n conductual\b', 'la actividad acordada en sesión'),
 )
+_METADATOS_MEET = re.compile(
+    r'^(?:sesion hope\b|invitad[oa]s?\b|archivos adjuntos\b|registros de la reunion\b|'
+    r'revisa las notas de gemini\b|obten sugerencias y descubre\b|como gemini toma notas\b|'
+    r'quieres ver mas\b|ver las notas completas\b|recuerda que siempre puedes acceder a tus notas\b|'
+    r'(?:ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)\.? \d{1,2},? \d{4}(?:\s*\.{3})?$)'
+)
+_NOMBRE_EN_PASOS = re.compile(r'[A-ZÁÉÍÓÚÜÑ][\w-]+(?:\s+[A-ZÁÉÍÓÚÜÑ][\w-]+){2,5}')
+_ACUERDO = r'\b(?:acordamos|acordaron|se acord[oó]|tarea acordada|acuerdo para la pr[oó]xima sesi[oó]n)\b'
+_REGISTRO = r'\b(?:registro|anotar|anote|registrar)\b'
 
 
 def texto_unicode(texto):
@@ -45,8 +54,37 @@ def texto_unicode(texto):
     return unicodedata.normalize('NFC', _MOJIBAKE.sub(corregir, texto))
 
 
+def limpiar_meet(texto, nombres=()):
+    def normalizar(linea):
+        return unicodedata.normalize('NFKD', linea.casefold()).encode('ascii', 'ignore').decode().strip(' ¿?*#')
+
+    conocidos = {normalizar(nombre) for nombre in nombres if nombre}
+    limpio = []
+    pasos = False
+    lineas = texto_unicode(texto).splitlines()
+    for indice, origen in enumerate(lineas):
+        linea = origen.strip()
+        normal = normalizar(linea)
+        if not linea:
+            if limpio and limpio[-1]:
+                limpio.append('')
+            continue
+        if normal in conocidos or _METADATOS_MEET.match(normal):
+            continue
+        titulo = _titulo(linea)
+        if titulo:
+            pasos = titulo == 'pasos'
+        if pasos and _NOMBRE_EN_PASOS.fullmatch(linea):
+            siguiente = next((lineas[pos].strip() for pos in range(indice + 1, len(lineas))
+                              if lineas[pos].strip()), '')
+            if siguiente.startswith(('*', '•', '-')):
+                continue
+        limpio.append(linea)
+    return '\n'.join(limpio).strip()
+
+
 def limitar(texto, maximo):
-    texto = texto_unicode(texto).strip()
+    texto = re.sub(r'\n(?:[ \t]*\n){2,}', '\n\n', texto_unicode(texto)).strip()
     if len(texto) <= maximo:
         return texto
     corte = re.search(r'\S+$', texto[:maximo])
@@ -64,7 +102,7 @@ def _titulo(linea):
 def secciones_fuente(texto):
     secciones = {}
     bloque = 'intro'
-    for linea in texto_unicode(texto).splitlines():
+    for linea in limpiar_meet(texto).splitlines():
         destino = _titulo(linea)
         subtitulo, separador, contenido = linea.partition(':')
         if not destino and separador:
@@ -75,6 +113,33 @@ def secciones_fuente(texto):
         else:
             secciones.setdefault(bloque, []).append(linea)
     return {clave: '\n'.join(lineas).strip() for clave, lineas in secciones.items()}
+
+
+def seguimiento_paciente(material, campos):
+    tarea = 'Para la próxima sesión, anota una pregunta o un tema que quieras retomar con tu psicólogo.'
+    recomendacion = 'Al empezar tu próxima consulta, comenta si hubo algún cambio que quieras revisar.'
+    bloques = secciones_fuente(material)
+    # Los «Próximos pasos» de Meet pueden ser sugerencias. Solo buscar acuerdos explícitos.
+    acuerdos = '\n'.join(valor for clave, valor in bloques.items() if clave != 'pasos')
+    for frase in re.split(r'(?<=[.!?])\s+|\n+', acuerdos):
+        if not re.search(_ACUERDO, frase, re.I) or re.search(r'\bno\b', frase, re.I):
+            continue
+        tema = re.search(r'\b(?:pensamientos?|emociones|situaciones)\b', frase, re.I)
+        if tema and re.search(_REGISTRO, frase, re.I):
+            detalle = tema[0].lower()
+            tarea = f'Retoma el registro de {detalle} acordado en sesión. Lleva un ejemplo a tu próxima consulta.'
+            recomendacion = 'Al revisar el registro con tu psicólogo, comenta qué fue fácil o difícil de anotar.'
+            break
+        if re.search(r'\b(?:practicar|repasar|retomar)\b', frase, re.I):
+            practica = next((nombre for patron, nombre in _HERRAMIENTAS if re.search(patron, frase, re.I)), '')
+            if practica:
+                tarea = f'Retoma {practica} como lo acordaste con tu psicólogo en sesión.'
+                recomendacion = 'En la próxima consulta, comenta en qué momento pudiste usar la práctica y cómo te fue.'
+                break
+    aprendizaje = limpiar_meet(campos.get('aprendizaje_paciente', ''))
+    objetivo = '\n\n'.join(filter(None, (limitar(aprendizaje, 520), tarea)))
+    return {'objetivo_tarea': objetivo,
+            'recomendaciones': limpiar_meet(campos.get('recomendaciones', '')) or recomendacion}
 
 
 def _evidencia(texto, patron, limite=420):
