@@ -5545,7 +5545,9 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
         request.session['ipp_compartido_pendiente'] = cita_id
         return redirect('modulo_informativo')
 
-    estados = Q(estado='Confirmada') | Q(modalidad='Presencial', estado='Completada')
+    estados = Q(estado='Confirmada') | Q(
+        Q(modalidad='Presencial') | Q(fecha=timezone.localdate()), estado='Completada',
+    )
     citas = Cita.objects.select_related('psicologo__usuario', 'paciente')
     if solo_ipp:
         citas = citas.filter(paciente=request.user)
@@ -5655,9 +5657,12 @@ def formulario_previo_meet(request, cita_id, solo_ipp=False):
             with transaction.atomic():
                 bloqueada = Cita.objects.select_for_update().get(id=cita.id)
                 estado_valido = bloqueada.estado == 'Confirmada' or (
-                    (presencial or solo_ipp) and bloqueada.estado == 'Completada')
+                    bloqueada.estado == 'Completada'
+                    and (bloqueada.modalidad == 'Presencial' or solo_ipp or bloqueada.fecha == timezone.localdate()))
                 if not estado_valido or bloqueada.paciente_id != paciente.pk:
                     return JsonResponse({'status': 'error', 'message': 'La cita ya no está disponible.'}, status=409)
+                if acceso_invitado and not enlaces_ipp.navegador_autorizado(request, bloqueada):
+                    return JsonResponse({'status': 'error', 'message': 'Terminó el plazo o la cita cambió. Revisa tu recordatorio.'}, status=409)
                 if ya_respondio():
                     return respuesta_guardada()
 

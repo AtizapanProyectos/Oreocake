@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from uuid import uuid4
 
 from django.core import signing
@@ -16,7 +16,6 @@ from .models import Cita, EnlaceIPP, EvaluacionSesionPaciente, RespuestaFormular
 
 
 APERTURAS_MAXIMAS = 2
-PLAZO_DESPUES_DEL_INICIO = timedelta(hours=1)
 INTERVALO_REENVIO = timedelta(minutes=5)
 NAVEGADOR_SESION = 'ipp_navegador'
 SALT = 'hope.ipp.enlace-previo.v1'
@@ -27,10 +26,8 @@ def version_cita(cita):
 
 
 def vigente(cita):
-    if cita.estado != 'Confirmada' or cita.modalidad == 'Presencial':
-        return False
-    inicio = timezone.make_aware(datetime.combine(cita.fecha, cita.hora))
-    return timezone.now() < inicio + PLAZO_DESPUES_DEL_INICIO
+    return (cita.estado in ('Confirmada', 'Completada') and cita.modalidad != 'Presencial'
+            and timezone.localdate() <= cita.fecha)
 
 
 def _url(request, enlace):
@@ -146,7 +143,7 @@ def _reenviar(request, enlace, correo):
     enlace.navegadores = []
     enlace.reenviado_en = momento
     enviado = send_mail('Tu enlace para responder el cuestionario de HOPE',
-                       f'Abre tu enlace personal para responder antes de la sesión:\n{_url(request, enlace)}',
+                       f'Puedes responder con tu enlace personal hasta que termine el día de tu cita:\n{_url(request, enlace)}',
                        None, [correo])
     if not enviado:
         return _pantalla(request, 'No se pudo enviar el enlace. Intenta nuevamente.', renovar=True, status=503)

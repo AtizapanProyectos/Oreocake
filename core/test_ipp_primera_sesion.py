@@ -1,5 +1,5 @@
 import json
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from importlib import import_module
 from unittest.mock import patch
 
@@ -82,6 +82,38 @@ class IPPPrimeraSesionTests(TestCase):
         respuesta = anonimo.post(self.url(), self.datos(), HTTP_X_CSRFTOKEN=anonimo.cookies['csrftoken'].value)
         self.assertEqual(respuesta.json()['redirect_url'], self.cita.enlace_meet)
         self.assertNotIn(SESSION_KEY, anonimo.session)
+
+    def test_enlace_personal_permite_apertura_y_respuesta_durante_todo_el_dia(self):
+        principio = timezone.make_aware(datetime.combine(self.cita.fecha, time(0)))
+        fin_del_dia = principio + timedelta(hours=23, minutes=59)
+        anonimo = Client(enforce_csrf_checks=True)
+        with patch('core.enlaces_ipp.timezone.now', return_value=principio):
+            enlace = url_formulario_cita(RequestFactory().get('/'), self.cita)
+            self.assertContains(anonimo.get(enlace), 'Abrir cuestionario')
+
+        self.cita.estado = 'Completada'
+        self.cita.save(update_fields=['estado'])
+        with patch('core.enlaces_ipp.timezone.now', return_value=fin_del_dia):
+            self.assertContains(anonimo.get(enlace), 'Abrir cuestionario')
+            csrf = anonimo.cookies['csrftoken'].value
+            apertura = anonimo.post(enlace, {'accion': 'abrir'}, HTTP_X_CSRFTOKEN=csrf)
+            self.assertRedirects(apertura, self.url())
+            respuesta = anonimo.post(self.url(), self.datos(), HTTP_X_CSRFTOKEN=csrf)
+            self.assertEqual(respuesta.json()['status'], 'success')
+        self.assertTrue(EvaluacionSesionPaciente.objects.filter(cita=self.cita, paciente=self.paciente).exists())
+
+    def test_enlace_personal_y_navegador_autorizado_vencen_al_dia_siguiente(self):
+        principio = timezone.make_aware(datetime.combine(self.cita.fecha, time(0)))
+        siguiente = principio + timedelta(days=1)
+        anonimo = Client()
+        with patch('core.enlaces_ipp.timezone.now', return_value=siguiente - timedelta(minutes=1)):
+            enlace = url_formulario_cita(RequestFactory().get('/'), self.cita)
+            anonimo.get(enlace)
+            self.assertRedirects(anonimo.post(enlace, {'accion': 'abrir'}), self.url())
+        with patch('core.enlaces_ipp.timezone.now', return_value=siguiente):
+            self.assertContains(anonimo.get(enlace), 'Ya terminó el plazo')
+            self.assertEqual(anonimo.post(self.url(), self.datos()).status_code, 403)
+        self.assertFalse(EvaluacionSesionPaciente.objects.filter(cita=self.cita).exists())
 
     def test_limites_y_punto_medio_de_ambas_versiones(self):
         for n in (8, 12):
