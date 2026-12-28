@@ -40,6 +40,7 @@ urlpatterns = [
     path('panel-admin/api/orquestacion/', centro_operaciones.datos, name='orquestacion_datos'),
     path('panel-admin/api/orquestacion/pruebas/', centro_operaciones.citas_de_prueba, name='orquestacion_citas_prueba'),
     path('panel-admin/api/orquestacion/pruebas/<int:cita_id>/', centro_operaciones.simular_cita, name='orquestacion_simular_cita'),
+    path('panel-admin/api/orquestacion/ejecutar/<int:cita_id>/', centro_operaciones.ejecutar_cita_real, name='orquestacion_ejecutar_real'),
     path('panel-admin/api/orquestacion/lote/', centro_operaciones.solicitar, name='orquestacion_lote'),
     path('panel-admin/api/orquestacion/modo/', centro_operaciones.cambiar_modo, name='orquestacion_modo'),
     path('panel-admin/api/orquestacion/<int:cita_id>/', centro_operaciones.historial, name='orquestacion_historial'),

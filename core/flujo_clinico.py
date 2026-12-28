@@ -214,8 +214,6 @@ def panel(request):
     if activo():
         from . import centro_operaciones
         return centro_operaciones.panel(request)
-    from .gemini_clinico import demo_configurada
-
     error = ''
     try:
         filas = list(_filas(request.GET))
@@ -239,7 +237,6 @@ def panel(request):
         'total': len(filas), 'errores': sum(f['estado'] == 'error' for f in filas),
         'pendientes': sum(f['estado'] != 'exitoso' for f in filas),
         'querystring': qs.urlencode(), 'error_filtro': error,
-        'gemini_demo_disponible': demo_configurada(),
     })
 
 
@@ -291,7 +288,8 @@ def _leer_meet(cita, *, timeout=25):
         if status in (401, 403, 404):
             raise PasoBloqueado('Google no permite consultar el evento, o no existe para la cuenta conectada.', 'sin_permisos') from exc
         raise
-    return [{'title': a.get('title', 'Notas de Meet'), 'fileUrl': a.get('fileUrl', '')}
+    return [{'title': a.get('title', 'Notas de Meet'), 'fileUrl': a.get('fileUrl', ''),
+             'fileId': a.get('fileId', '')}
             for a in event.get('attachments', [])]
 
 
@@ -317,10 +315,14 @@ def _leer_documentos(adjuntos, *, timeout=25):
     partes = []
     with AuthorizedSession(_credenciales()) as session:
         for adjunto in adjuntos:
-            match = re.fullmatch(r'https://(?:docs|drive)\.google\.com/(?:document|file)/d/([\w-]+)(?:[/?#].*)?', adjunto['fileUrl'])
-            if not match:
+            file_id = adjunto.get('fileId') or ''
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', file_id):
+                match = re.fullmatch(r'https://(?:docs|drive)\.google\.com/(?:document|file)/(?:u/\d+/)?d/([\w-]+)(?:[/?#].*)?',
+                                     adjunto.get('fileUrl', ''))
+                file_id = match.group(1) if match else ''
+            if not file_id:
                 continue
-            response = session.get(f'https://www.googleapis.com/drive/v3/files/{match.group(1)}/export',
+            response = session.get(f'https://www.googleapis.com/drive/v3/files/{file_id}/export',
                                    params={'mimeType': 'text/plain'}, timeout=timeout)
             _validar_respuesta_google(response)
             if 'text/html' in response.headers.get('Content-Type', '').lower() or '<html' in response.text[:200].lower():

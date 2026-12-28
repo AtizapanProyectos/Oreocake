@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import logging
 from uuid import uuid4
 from django.core.paginator import Paginator
@@ -14,7 +14,7 @@ from .flujo_clinico import solo_admin, _ipp
 from .models import Cita, TrabajoProceso, EjecucionProceso, ControlOrquestador, LogEnvioReporteIPP, ReporteClinicoPDF
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
-from . import gemini_clinico as gemini, prueba_orquestador as pruebas
+from . import prueba_orquestador as pruebas
 
 LABELS = {'sin_solicitud': 'Sin solicitud', 'pendiente': 'Solicitud registrada',
           'espera_dependencia': 'En preparación', 'espera_reintento': 'Reintento programado',
@@ -39,6 +39,7 @@ ACCIONES = {
     'sin_documentos': 'HOPE volverá a buscar las notas y la transcripción en el evento de la cita.',
     'sin_grabacion': 'Vincular el audio de la cita en Grabaciones de Sesiones.',
     'gemini_clinico_no_disponible': 'El flujo real espera una integración autorizada para este uso.',
+    'sin_evento': 'Vincular el evento de esta cita o guardar la nota del psicólogo.',
 }
 
 
@@ -115,8 +116,7 @@ def fila(cita):
 @solo_admin
 def panel(request):
     return render(request, 'centro_operaciones.html', {'estados': LABELS, 'etapas': ETIQUETAS,
-                   'activo': motor.activo(), 'gemini_demo_disponible': gemini.demo_configurada(),
-                   'automatico_disponible': motor.automatico_disponible()})
+                   'activo': motor.activo(), 'automatico_disponible': motor.automatico_disponible()})
 
 
 @never_cache
@@ -200,6 +200,7 @@ def datos(request):
         return JsonResponse({'mensaje':'Revise los filtros de fecha e identificador.'},status=400)
 
 
+@never_cache
 @solo_admin
 def historial(request, cita_id):
     cita = get_object_or_404(Cita.objects.select_related('paciente', 'psicologo__usuario', 'evaluacion_servicio').prefetch_related(
@@ -209,6 +210,31 @@ def historial(request, cita_id):
     return JsonResponse({'fila':fila(cita), 'ipp':ipp, 'eventos':[{'etapa': ETIQUETAS[e.trabajo.etapa], 'estado':LABELS[e.estado], 'error':e.error,
         'inicio':e.inicio.isoformat(), 'duracion_ms':e.duracion_ms,
         'responsable':e.responsable.get_username() if e.responsable else 'Programación automática'} for e in eventos]})
+
+
+@never_cache
+@solo_admin
+@require_POST
+def ejecutar_cita_real(request, cita_id):
+    if not motor.activo():
+        return JsonResponse({'mensaje': 'El maestro de HOPE está apagado.'}, status=409)
+    alcance = request.POST.get('tipo', 'completo')
+    if alcance not in ('completo', 'pdf_psicologo'):
+        return JsonResponse({'mensaje': 'Alcance de ejecución inválido.'}, status=400)
+    cita = Cita.objects.filter(pk=cita_id).first()
+    if not cita or not motor.elegible(cita) or not cita.psicologo_id:
+        return JsonResponse({'mensaje': 'La cita debe estar confirmada o completada, con psicólogo y sin inasistencia.'}, status=409)
+    if motor.inicio(cita) + timedelta(hours=1) > timezone.now():
+        return JsonResponse({'mensaje': 'La cita todavía está dentro de su horario programado.'}, status=409)
+    estado = motor.solicitar_documental(cita, request.user, alcance)
+    mensajes = {
+        'registrado': (202, 'Cita registrada. El maestro ejecutará las etapas reales.'),
+        'entregado': (200, 'Ambas entregas ya están acreditadas.'),
+        'en_curso': (200, 'Esta cita ya tiene una etapa en ejecución.'),
+        'entrega_incierta': (409, 'Existe un envío anterior sin confirmación. Revisa su estado antes de solicitar otro.'),
+    }
+    codigo, mensaje = mensajes[estado]
+    return JsonResponse({'estado': estado, 'mensaje': mensaje}, status=codigo)
 
 
 @solo_admin

@@ -2,8 +2,8 @@
 
 ## Preparación y límites
 
-La **Fase de pruebas** está disponible para administradores en
-`/panel-admin/automatizacion-notas/`, incluso con `ORQUESTADOR_ACTIVO=0`.
+El selector **Procesar una cita** está disponible para administradores en
+`/panel-admin/automatizacion-notas/`. La ejecución real requiere el maestro activo.
 El envío clínico automático está desactivado en esta versión, incluso si el maestro
 atiende solicitudes manuales. El indicador usa hora CDMX.
 `orquestar_procesos` sustituye a los dos comandos anteriores, eliminados del código.
@@ -40,20 +40,21 @@ la síntesis y la transcripción de material clínico con ese servicio.
   El Check-In se genera para paciente y profesional cuando termina la revisión. Si falta el
   IPP de la cita, el reporte dice **IPP no registrado**.
 
-## Fase de pruebas en el panel
+## Ejecutar una cita en el panel
 
-Selecciona una de las 30 citas recientes para abrir el avance por etapas. La prueba comprueba
-las fuentes de esa cita, valida si existe una nota y si tiene IPP, genera dos PDF descargables
-con el motor del servidor y comprueba el correo. La prueba de las fuentes solo devuelve su
-estado. Los PDF y los mensajes usan un ejercicio ficticio.
+Selecciona una de las 30 citas recientes y confirma la ejecución. El maestro registra el trabajo,
+lee las notas con el acceso privado de Google y utiliza la transcripción aparte cuando está
+disponible. El documento de **Notas de Gemini** basta para la ejecución manual. En presencial,
+se usa una transcripción guardada o una nota del psicólogo.
 
-La opción de correo entrega los dos PDF de prueba exclusivamente al email de la cuenta
-administradora que inició la prueba. Se registra como correo de prueba y requiere marcar
-la casilla de envío. El expediente, los reportes históricos y la cola clínica permanecen
-fuera de esta prueba.
+HOPE incorpora material del documento real al expediente y conserva la nota previa del
+psicólogo. El reporte del paciente usa los campos registrados por el profesional y el del
+psicólogo incluye el resumen de la fuente. Cuando falta el IPP, ambos reportes lo indican.
+Esta ejecución documental usa el contenido dentro de HOPE. Los dos PDF se entregan a los
+destinatarios de la cita y el modal muestra el avance real. Las entregas ya acreditadas se
+conservan y los envíos inciertos quedan pendientes de revisión.
 
-Para habilitar la opción **Probar Gemini con un ejercicio ficticio**, configura estas
-variables en el servicio web de Railway:
+Las variables para diagnósticos internos con el ejercicio ficticio son del servicio web:
 
 | Variable | Valor |
 |---|---|

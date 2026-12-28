@@ -3,63 +3,48 @@
   const buscar = id => document.getElementById(id);
   const form = buscar('oc-preview-form');
   if (!form) return;
-
   const selector = buscar('oc-preview-cita');
   const boton = buscar('oc-preview-run');
+  const confirmar = buscar('oc-preview-confirmar');
   const resultado = buscar('oc-preview-result');
   const dialogo = buscar('oc-preview-dialog');
   const sesion = buscar('oc-preview-sesion');
   const progreso = buscar('oc-preview-progreso');
   const lista = buscar('oc-preview-etapas');
-  const descargas = [];
-  const estados = {pendiente: 'Pendiente', ejecutando: 'En curso', ok: 'Listo', aviso: 'Observación', error: 'Error'};
+  const terminales = new Set(['completado', 'bloqueado', 'revision_manual', 'espera_dependencia', 'espera_reintento']);
+  let intento = 0;
 
   async function pedir(url, opciones) {
-    let respuesta;
-    try {
-      respuesta = await fetch(url, {credentials: 'same-origin', ...opciones,
-        headers: {'Accept': 'application/json', ...opciones?.headers}});
-    } catch {
-      throw new Error('Se perdió la conexión con HOPE. Comprueba tu red.');
-    }
-    const esJSON = respuesta.headers.get('content-type')?.includes('application/json');
-    const datos = esJSON ? await respuesta.json() : {};
-    if (!respuesta.ok || !esJSON) {
-      const mensaje = respuesta.status === 403 ? 'Recarga el panel y verifica tu acceso de administrador.'
+    const respuesta = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...opciones,
+      headers: {'Accept': 'application/json', ...opciones?.headers}});
+    const json = respuesta.headers.get('content-type')?.includes('application/json');
+    const datos = json ? await respuesta.json() : {};
+    if (!respuesta.ok || !json) {
+      const mensaje = respuesta.status === 403 ? 'Recarga el panel para actualizar el acceso.'
         : 'El servidor devolvió una respuesta inesperada.';
-      const error = new Error(`${datos.mensaje || mensaje} (HTTP ${respuesta.status})`);
-      error.estado = respuesta.status;
-      throw error;
+      throw new Error(`${datos.mensaje || mensaje} (HTTP ${respuesta.status})`);
     }
     return datos;
   }
 
-  function pasoVisual(titulo) {
-    const fila = document.createElement('li');
-    const nombre = document.createElement('strong');
-    const estado = document.createElement('span');
-    const mensaje = document.createElement('p');
-    nombre.textContent = titulo;
-    estado.className = 'oc-etapa-estado';
-    fila.append(nombre, estado, mensaje);
-    lista.append(fila);
-    const actualizar = (valor, detalle = '') => {
-      fila.dataset.estado = valor;
-      estado.textContent = estados[valor];
-      mensaje.textContent = detalle;
-    };
-    actualizar('pendiente');
-    return {fila, actualizar};
+  function texto(etiqueta, valor) {
+    const elemento = document.createElement(etiqueta);
+    elemento.textContent = valor;
+    return elemento;
   }
 
-  function agregarDescarga(fila, tipo, pdf) {
-    const bytes = Uint8Array.from(atob(pdf), caracter => caracter.charCodeAt(0));
-    const enlace = document.createElement('a');
-    enlace.href = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
-    enlace.download = `prueba-${tipo}.pdf`;
-    enlace.textContent = 'Descargar PDF ficticio';
-    descargas.push(enlace.href);
-    fila.append(enlace);
+  function pintar(fila) {
+    progreso.textContent = [fila.estado_label, fila.siguiente, fila.mensaje].filter(Boolean).join(' · ');
+    lista.replaceChildren(...fila.pasos.map(paso => {
+      const elemento = document.createElement('li');
+      elemento.dataset.estado = paso.error ? 'error' : paso.estado;
+      const estado = texto('span', paso.estado_label);
+      estado.className = 'oc-etapa-estado';
+      elemento.append(texto('strong', paso.etiqueta), estado);
+      if (paso.mensaje) elemento.append(texto('p', paso.mensaje));
+      if (paso.accion) elemento.append(texto('p', paso.accion));
+      return elemento;
+    }));
   }
 
   pedir(form.dataset.recientes).then(({citas}) => {
@@ -74,59 +59,45 @@
     resultado.replaceChildren();
   });
 
-  form.addEventListener('submit', async evento => {
+  form.addEventListener('submit', evento => {
     evento.preventDefault();
-    if (!selector.value || boton.disabled) return;
-    const opciones = new URLSearchParams(new FormData(form));
-    const url = form.dataset.simular.replace(/\/0\/$/, `/${encodeURIComponent(selector.value)}/`);
-    const solicitar = (paso, extra) => pedir(url, {method: 'POST',
-      body: new URLSearchParams({...Object.fromEntries(opciones), paso, ...extra}),
-      headers: {'X-CSRFToken': opciones.get('csrfmiddlewaretoken')}});
-    for (const descarga of descargas.splice(0)) URL.revokeObjectURL(descarga);
+    if (!selector.value || boton.disabled || dialogo.open) return;
+    intento++;
     lista.replaceChildren();
-    resultado.replaceChildren();
+    confirmar.hidden = false;
+    confirmar.disabled = false;
     sesion.textContent = selector.selectedOptions[0].textContent;
-    progreso.textContent = 'Validando la cita…';
-    selector.disabled = boton.disabled = true;
+    progreso.textContent = 'La ejecución genera los reportes de esta cita y los envía al paciente y al psicólogo.';
     dialogo.showModal();
+  });
 
+  confirmar.addEventListener('click', async () => {
+    if (confirmar.disabled || !selector.value) return;
+    confirmar.disabled = true;
+    const actual = intento;
+    const id = encodeURIComponent(selector.value);
+    const ruta = url => url.replace(/\/0\/$/, `/${id}/`);
+    progreso.textContent = 'Registrando la cita en el orquestador…';
     try {
-      const inicio = await solicitar('inicio');
-      const pasos = inicio.etapas.map(paso => ({...paso, ...pasoVisual(paso.titulo)}));
-      let sintesis = '';
-      let observaciones = 0;
-      let errores = 0;
-      const adjuntos = {};
-      for (const paso of pasos) {
-        if (!dialogo.open) break;
-        progreso.textContent = `En curso · ${paso.titulo}`;
-        paso.actualizar('ejecutando');
-        try {
-          const extra = paso.id === 'correo' ? adjuntos : paso.id.startsWith('pdf_') || paso.id === 'escritura' ? {sintesis} : {};
-          const datos = await solicitar(paso.id, extra);
-          paso.actualizar(datos.estado, datos.mensaje);
-          if (datos.estado === 'aviso') observaciones++;
-          if (datos.estado === 'error') errores++;
-          if (datos.sintesis) sintesis = datos.sintesis;
-          if (datos.pdf) {
-            const tipo = paso.id.slice(4);
-            adjuntos[paso.id] = datos.pdf;
-            adjuntos[`firma_${tipo}`] = datos.firma;
-            agregarDescarga(paso.fila, tipo, datos.pdf);
-          }
-        } catch (error) {
-          errores++;
-          paso.actualizar('error', error.message);
-          if (error.estado === 403) throw error;
-        }
+      const cola = await pedir(ruta(form.dataset.ejecutar), {method: 'POST',
+        headers: {'X-CSRFToken': new FormData(form).get('csrfmiddlewaretoken')},
+        body: new URLSearchParams({tipo: 'completo'})});
+      if (!dialogo.open || actual !== intento) return;
+      confirmar.hidden = true;
+      progreso.textContent = cola.mensaje;
+      if (cola.estado === 'entregado') return;
+      for (let consulta = 0; consulta < 80 && dialogo.open && actual === intento; consulta++) {
+        const {fila} = await pedir(ruta(form.dataset.avance));
+        if (!dialogo.open || actual !== intento) return;
+        pintar(fila);
+        if (terminales.has(fila.estado)) return;
+        await new Promise(resolve => setTimeout(resolve, 2500));
       }
-      const termina = dialogo.open ? 'Prueba terminada' : 'Prueba detenida';
-      progreso.textContent = `${termina} · ${observaciones} observaciones · ${errores} errores`;
+      if (dialogo.open && actual === intento) progreso.textContent = 'El orquestador sigue trabajando. Puedes revisar el avance desde la cita.';
     } catch (error) {
-      progreso.textContent = error.message;
-      resultado.textContent = error.message;
+      if (dialogo.open && actual === intento) progreso.textContent = error.message;
     } finally {
-      selector.disabled = boton.disabled = false;
+      if (actual === intento) confirmar.disabled = false;
     }
   });
 })();

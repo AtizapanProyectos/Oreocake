@@ -66,7 +66,7 @@ def error_500(request):
 
 @never_cache
 def error_csrf(request, reason=''):
-    if request.path.startswith('/panel-admin/api/orquestacion/pruebas/'):
+    if request.path.startswith(('/panel-admin/api/orquestacion/pruebas/', '/panel-admin/api/orquestacion/ejecutar/')):
         return JsonResponse({'mensaje': 'La validación de seguridad venció. Recarga el panel y vuelve a intentar.',
                              'codigo': 'csrf'}, status=403)
     return _pantalla(request, 403, 'Necesitamos que vuelvas a abrir la página',

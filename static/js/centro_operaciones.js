@@ -61,7 +61,7 @@
    busy = true;
    $('oc-test-pdf').disabled = $('oc-test-full').disabled = true;
    try {
-     const respuesta = await request(`/panel-admin/api/reintento-automatizacion/${id}/`, {
+     const respuesta = await request(`/panel-admin/api/orquestacion/ejecutar/${id}/`, {
        method: 'POST',
        credentials: 'same-origin',
        headers: {'X-CSRFToken': root.querySelector('[name=csrfmiddlewaretoken]').value},

@@ -1,32 +1,23 @@
 {% load static %}
 <section class="oc-preview" aria-labelledby="oc-preview-title">
   <div>
-    <h2 id="oc-preview-title">Fase de pruebas</h2>
-    <p>Revisa las fuentes de una cita y prueba los PDF y el correo con un caso ficticio.</p>
+    <h2 id="oc-preview-title">Procesar una cita</h2>
+    <p>Elige una cita y revisa el avance del orquestador con sus documentos y entregas reales.</p>
   </div>
-  <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-simular="{% url 'orquestacion_simular_cita' 0 %}">
+  <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-ejecutar="{% url 'orquestacion_ejecutar_real' 0 %}" data-avance="{% url 'orquestacion_historial' 0 %}">
     {% csrf_token %}
     <label for="oc-preview-cita">Cita reciente</label>
     <select id="oc-preview-cita" required disabled><option value="">Cargando citas…</option></select>
-    <button id="oc-preview-run" type="submit" disabled>Simular flujo</button>
-    {% if gemini_demo_disponible %}
-    <label class="oc-preview-opcion">
-      <input type="checkbox" name="gemini_demo" value="1"> Probar Gemini con un ejercicio ficticio
-    </label>
-    {% endif %}
-    {% if request.user.email %}
-    <label class="oc-preview-opcion">
-      <input type="checkbox" name="enviar_demo" value="1"> Enviar los dos PDF ficticios al correo de mi cuenta de administrador
-    </label>
-    {% endif %}
+    <button id="oc-preview-run" type="submit" disabled>Abrir flujo real</button>
   </form>
   <div id="oc-preview-result" role="status" aria-live="polite"></div>
   <dialog id="oc-preview-dialog" aria-labelledby="oc-preview-dialog-title">
     <header>
-      <h2 id="oc-preview-dialog-title">Prueba del orquestador</h2>
+      <h2 id="oc-preview-dialog-title">Ejecución de la cita</h2>
       <form method="dialog"><button type="submit">Cerrar</button></form>
     </header>
     <p id="oc-preview-sesion"></p>
+    <button type="button" id="oc-preview-confirmar">Confirmar ejecución y envío</button>
     <p id="oc-preview-progreso" role="status" aria-live="polite"></p>
     <ol id="oc-preview-etapas"></ol>
   </dialog>

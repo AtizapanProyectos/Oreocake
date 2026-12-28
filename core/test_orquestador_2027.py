@@ -141,7 +141,7 @@ class Orquestador2027Tests(TestCase):
         url = reverse('orquestacion_citas_prueba')
         simular = reverse('orquestacion_simular_cita', args=[self.cita.pk])
         panel = self.client.get(reverse('panel_admin_automatizacion_notas'))
-        self.assertContains(panel, 'Fase de pruebas')
+        self.assertContains(panel, 'Procesar una cita')
         self.assertContains(panel, url)
         with patch('core.centro_operaciones.timezone.now', return_value=self.inicio + timedelta(days=1)), \
                 patch('core.gemini_clinico._llamar') as externo:
@@ -163,7 +163,7 @@ class Orquestador2027Tests(TestCase):
         with self.settings(ORQUESTADOR_ACTIVO=False):
             panel = self.client.get(reverse('panel_admin_automatizacion_notas'))
         self.assertContains(panel, 'Envío clínico automático desactivado.')
-        self.assertContains(panel, 'Fase de pruebas')
+        self.assertContains(panel, 'Procesar una cita')
         self.assertContains(panel, reverse('orquestacion_citas_prueba'))
         self.assertContains(panel, 'js/pruebas_orquestador.js')
 
@@ -253,6 +253,45 @@ class Orquestador2027Tests(TestCase):
         respuesta = admin.post(reverse('orquestacion_simular_cita', args=[self.cita.pk]), {'paso': 'inicio'})
         self.assertEqual(respuesta.status_code, 403)
         self.assertEqual(respuesta.json()['codigo'], 'csrf')
+
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-documental')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    @patch('core.flujo_clinico._leer_documentos', return_value='Resumen\nTexto reservado para el psicólogo.\nDetalles\nDocumento de prueba.')
+    def test_ejecucion_real_de_2026_usa_documento_sin_transcripcion_ni_ipp(self, leer, logo, convertir):
+        self.cita.fecha = date(2026, 12, 27)
+        self.cita.modalidad = 'En línea'
+        self.cita.id_evento_google = 'evento-notas'
+        self.cita.save()
+        adjunto = {'title': 'Notas de Gemini', 'fileId': 'documento-privado'}
+        url = reverse('orquestacion_ejecutar_real', args=[self.cita.pk])
+        momento = motor.hora_revision(self.cita) + timedelta(minutes=1)
+        with patch('core.orquestador.timezone.now', return_value=momento), \
+                patch('core.flujo_clinico._leer_meet', return_value=[adjunto]), \
+                patch('core.gemini_clinico._llamar') as gemini_externo, \
+                patch('core.views._generar_bitacora_con_ia_de_texto') as groq_externo:
+            self.assertEqual(self.client.post(url).status_code, 202)
+            motor.correr()
+            self.assertEqual(self.client.post(url).json()['estado'], 'entregado')
+            motor.correr()
+        leer.assert_called_once_with([adjunto])
+        gemini_externo.assert_not_called()
+        groq_externo.assert_not_called()
+        nota = HistorialClinico.objects.get(cita=self.cita)
+        self.assertEqual(nota.notas_sesion, 'Texto reservado para el psicólogo.')
+        self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertIn('IPP no registrado', convertir.call_args_list[0].args[0])
+        self.assertNotIn('Texto reservado para el psicólogo.', convertir.call_args_list[0].args[0])
+        self.assertIn('Texto reservado para el psicólogo.', convertir.call_args_list[1].args[0])
+        self.assertFalse(motor.modo_automatico())
+
+    def test_ejecucion_real_respeta_horario_y_permisos(self):
+        url = reverse('orquestacion_ejecutar_real', args=[self.cita.pk])
+        with patch('core.orquestador.timezone.now', return_value=self.inicio + timedelta(minutes=29)):
+            self.assertEqual(self.client.post(url).status_code, 409)
+        self.client.force_login(self.paciente)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertFalse(TrabajoProceso.objects.exists())
 
     def test_comida_en_bloque_personalizado_y_modalidad_inicial(self):
         dia = self.inicio.date() + timedelta(days=14)

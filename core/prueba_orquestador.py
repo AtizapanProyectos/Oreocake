@@ -89,13 +89,13 @@ def _material(cita, leer):
                     flujo._leer_documentos(adjuntos[:1], timeout=6)
     except flujo.PasoBloqueado as problema:
         return _resultado(str(problema), 'error' if problema.estado == 'sin_permisos' else 'aviso')
-    faltantes = [tipo for tipo, adjuntos in grupos.items() if not adjuntos]
-    if faltantes:
-        mensaje = f'Google Calendar respondió. Falta encontrar: {", ".join(faltantes)}.'
-        return _resultado(mensaje, 'aviso')
-    if leer:
-        return _resultado('Drive permitió leer las notas y la transcripción de esta cita.')
-    return _resultado('Google Calendar devolvió las notas y la transcripción de este evento.')
+    if grupos['notas de Gemini']:
+        mensaje = ('Drive permitió leer el documento de notas.' if leer else
+                   'Google Calendar encontró el documento de notas.')
+        if not grupos['transcripción']:
+            mensaje += ' La transcripción separada es opcional para la ejecución manual.'
+        return _resultado(mensaje)
+    return _resultado('Google Calendar respondió. Falta encontrar el documento de notas de la cita.', 'aviso')
 
 
 def _pdf(request, cita, destinatario):

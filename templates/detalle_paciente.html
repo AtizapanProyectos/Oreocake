@@ -424,6 +424,17 @@
                     {% if sesion.tiene_historial %}
                     {% with h=sesion.historial %}
                     <div id="tab-bitacora-{{ slug }}" class="tab-panel active">
+                        {% with documento=sesion.cita.flujo_manual.datos_clinicos.documental %}
+                            {% if documento %}
+                                <p class="session-badge badge-bitacora">{{ documento.estado }}</p>
+                                {% if documento.complemento.notas_sesion %}
+                                <div class="timeline-node node-teal-brand">
+                                    <h4>Anexo de la fuente de la sesión</h4>
+                                    <p>{{ documento.complemento.notas_sesion|linebreaksbr }}</p>
+                                </div>
+                                {% endif %}
+                            {% endif %}
+                        {% endwith %}
                         {% with revision=sesion.cita.flujo_manual.datos_clinicos.gemini %}
                             {% if revision %}
                                 <p class="session-badge badge-bitacora">{{ revision.estado }}</p>
