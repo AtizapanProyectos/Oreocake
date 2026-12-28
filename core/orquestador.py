@@ -20,7 +20,7 @@ from django.utils import timezone
 from .models import (Cita, EstadoFlujoSesion, HistorialClinico, ReporteClinicoPDF,
                      TrabajoProceso, EjecucionProceso, ControlOrquestador,
                      GrabacionSesion)
-from . import flujo_clinico as flujo, gemini_clinico as gemini
+from . import flujo_clinico as flujo, gemini_clinico as gemini, groq_clinico as groq
 from .texto_documental import apoyo_revision, distribuir_nota, limitar, texto_unicode
 
 ETAPAS = ('meet', 'lectura', 'ia', 'escritura', 'ipp', 'sintesis_paciente',
@@ -106,7 +106,7 @@ def _entregas_acreditadas(cita):
 
 
 @transaction.atomic
-def solicitar_documental(cita, usuario, etapa='completo'):
+def solicitar_documental(cita, usuario, etapa='completo', *, proveedor=None):
     cita = Cita.objects.select_for_update().get(pk=cita.pk)
     enviados = _entregas_acreditadas(cita)
     if flujo.DESTINATARIOS.issubset(enviados):
@@ -120,8 +120,13 @@ def solicitar_documental(cita, usuario, etapa='completo'):
     if any(t.error == 'entrega_incierta' for t in bloqueados):
         return 'entrega_incierta'
     estado, _ = EstadoFlujoSesion.objects.select_for_update().get_or_create(cita=cita)
-    if not estado.datos_clinicos.get('manual_documental'):
+    anterior = estado.datos_clinicos.get('proveedor_documental', 'documental')
+    proveedor = proveedor or anterior
+    if enviados and proveedor != anterior:
+        return 'proveedor_fijado'
+    if not estado.datos_clinicos.get('manual_documental') or anterior != proveedor:
         estado.datos_clinicos['manual_documental'] = True
+        estado.datos_clinicos['proveedor_documental'] = proveedor
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
         trabajos.exclude(etapa__in=[f'correo_{tipo}' for tipo in enviados]).update(
             estado='pendiente', resultado={}, error='', intentos=0)
@@ -203,9 +208,9 @@ def _clasificar_documentos(adjuntos):
     return grupos
 
 
-def _documentos_de_sesion(cita, *, documental=False):
+def _documentos_de_sesion(cita, *, documental=False, proveedor=None):
     grupos = _clasificar_documentos(flujo._leer_meet(cita))
-    if documental and grupos['notas de Gemini']:
+    if documental and (grupos['notas de Gemini'] or (proveedor == 'groq' and grupos['transcripción'])):
         return grupos
     faltantes = [tipo for tipo, adjuntos in grupos.items() if not adjuntos]
     if documental:
@@ -239,6 +244,7 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
     etapa = trabajo.etapa
     clave_revision = 'documental' if documental else 'gemini'
     clave_pendiente = clave_revision + '_pendiente'
+    proveedor = estado.datos_clinicos.get('proveedor_documental', 'documental') if documental else 'gemini'
     if etapa == 'meet':
         if cita.modalidad == 'Presencial':
             return {'omitido': 'Fuente presencial. Se usará Grabaciones de Sesiones.'}
@@ -246,16 +252,20 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
             return {'detalle': 'Se usará la nota guardada del psicólogo.'}
         if not cita.id_evento_google:
             raise Incidencia('sin_evento', 'Falta el evento de Google de esta cita.', 'espera_dependencia')
-        grupos = _documentos_de_sesion(cita, documental=documental)
+        grupos = _documentos_de_sesion(cita, documental=documental, proveedor=proveedor)
         if documental:
-            return {'detalle': 'Google Calendar confirmó el documento de notas de esta sesión.'}
+            fuente = 'el documento de notas' if grupos['notas de Gemini'] else 'la transcripción'
+            return {'detalle': f'Google Calendar confirmó {fuente} de esta sesión.'}
         return {'adjuntos': sum(len(adjuntos) for adjuntos in grupos.values())}
     if etapa == 'lectura':
         fuente = 'grabacion_presencial' if cita.modalidad == 'Presencial' else 'google_meet'
         detalle_documental = 'Material de esta cita leído con el acceso privado de HOPE.'
         texto_guardado = (estado.datos_clinicos.get('texto_documental') if documental else
                           estado.texto_notas if estado.fuente == fuente else '')
-        if not texto_guardado:
+        falta_transcripcion_groq = (proveedor == 'groq' and cita.modalidad != 'Presencial'
+                                    and 'transcripcion_groq' not in estado.datos_clinicos)
+        if not texto_guardado or falta_transcripcion_groq:
+            transcripcion = ''
             if documental and cita.modalidad == 'Presencial':
                 grabacion = GrabacionSesion.objects.filter(cita=cita).first()
                 if grabacion and grabacion.transcripcion.strip() and not grabacion.transcripcion_anterior:
@@ -269,16 +279,20 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
             elif documental and not cita.id_evento_google and nota_valida(cita):
                 return {'detalle': 'Se usará la nota guardada del psicólogo.'}
             else:
-                grupos = _documentos_de_sesion(cita, documental=documental)
+                grupos = _documentos_de_sesion(cita, documental=documental, proveedor=proveedor)
                 if documental:
-                    texto = flujo._leer_documentos(grupos['notas de Gemini'])
-                    if grupos['transcripción']:
+                    if not grupos['notas de Gemini']:
+                        texto = flujo._leer_documentos(grupos['transcripción'])
+                        detalle_documental = 'Se leyó la transcripción privada de la cita.'
+                    elif grupos['transcripción']:
+                        texto = flujo._leer_documentos(grupos['notas de Gemini'])
                         try:
-                            flujo._leer_documentos(grupos['transcripción'])
+                            transcripcion = flujo._leer_documentos(grupos['transcripción'])
                             detalle_documental = 'Se leyeron las notas y la transcripción privada de esta cita.'
                         except flujo.PasoBloqueado:
                             detalle_documental = 'El documento de notas se leyó. La transcripción separada no se pudo abrir.'
                     else:
+                        texto = flujo._leer_documentos(grupos['notas de Gemini'])
                         detalle_documental = 'Se leyó el documento privado de notas. La transcripción separada es opcional.'
                 else:
                     texto = '\n\n'.join(f'{tipo.capitalize()}\n{flujo._leer_documentos(adjuntos)}'
@@ -286,6 +300,8 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
             _comprobar_token(trabajo, token)
             if documental:
                 estado.datos_clinicos['texto_documental'] = texto[:60_000]
+                if proveedor == 'groq':
+                    estado.datos_clinicos['transcripcion_groq'] = transcripcion[:120_000]
                 estado.save(update_fields=('datos_clinicos', 'actualizado'))
             else:
                 estado.texto_notas, estado.fuente = texto, fuente
@@ -301,11 +317,20 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
         revision = estado.datos_clinicos.get(clave_revision, {})
         nota_importada = documental and revision.get('firma') == firma and (
             revision.get('nota_importada') or revision.get('estado') == 'Nota incorporada desde la fuente de la cita.')
-        datos = (_datos_documentales(texto, nota, nota_importada=nota_importada) if documental else
-                 gemini.generar(cita, texto, nota))
+        if proveedor == 'groq':
+            transcripcion = estado.datos_clinicos.get('transcripcion_groq', '')
+            material = f'Notas de la sesión:\n{texto}\n\nTranscripción de Meet:\n{transcripcion}' if transcripcion else texto
+            datos = groq.generar(cita, material, None if nota_importada else nota)
+        elif documental:
+            datos = _datos_documentales(texto, nota, nota_importada=nota_importada)
+        else:
+            datos = gemini.generar(cita, texto, nota)
         _comprobar_token(trabajo, token)
         estado.datos_clinicos[clave_pendiente] = {'firma': firma, 'datos': datos, 'nota_importada': bool(nota_importada)}
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
+        if proveedor == 'groq':
+            return {'proveedor': 'Groq', 'modelo': groq.modelo(),
+                    'detalle': f'Groq preparó la bitácora y los reportes con {groq.modelo()}.'}
         if documental:
             return {'detalle': 'Check-In preparado a partir del material real de la cita.'}
         return {'proveedor': 'Gemini', 'detalle': 'Gemini completó la revisión.'}
@@ -320,7 +345,8 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
                 mensaje='Se actualizará la revisión con la versión guardada de la nota.')
             return None
         datos = pendiente['datos']
-        manual = bool(nota and any(gemini.nota_campos(nota).values()))
+        manual = bool(nota and any(gemini.nota_campos(nota).values())
+                      and not (proveedor == 'groq' and pendiente.get('nota_importada')))
         if not manual:
             if not nota:
                 nota = HistorialClinico(cita=cita, paciente_id=cita.paciente_id, psicologo_id=cita.psicologo_id)
@@ -335,12 +361,15 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
         if documental:
             resultado = ('Nota del psicólogo conservada con anexo de la fuente.' if complemento else
                          'Nota del psicólogo conservada.' if manual else 'Nota incorporada desde la fuente de la cita.')
+        if proveedor == 'groq':
+            resultado = 'Procesado con Groq. Nota del psicólogo conservada.' if manual else 'Bitácora generada con Groq.'
         estado.datos_clinicos[clave_revision] = {
             'firma': gemini.firma_nota(nota), 'estado': resultado, 'complemento': complemento,
             'paciente': datos['paciente'], 'psicologo': datos['psicologo'],
         }
         if documental:
             estado.datos_clinicos[clave_revision]['nota_importada'] = not manual or pendiente.get('nota_importada', False)
+            estado.datos_clinicos[clave_revision]['proveedor'] = proveedor
         estado.datos_clinicos.pop(clave_pendiente, None)
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
     return {'detalle': resultado}
@@ -420,6 +449,7 @@ def ejecutar(trabajo, token):
             nota.save(update_fields=list(flujo.CAMPOS))
         return {'conservado': True}
     revision = estado.datos_clinicos.get('documental' if documental else 'gemini', {})
+    proveedor = estado.datos_clinicos.get('proveedor_documental', 'documental') if documental else None
     desarrollo_complementario = flujo_actual and revision.get('complemento', {}).get('notas_sesion')
     if not (nota_valida(cita) or desarrollo_complementario):
         raise Incidencia('nota_manual', 'Falta nota clínica válida.', 'espera_dependencia')
@@ -438,8 +468,10 @@ def ejecutar(trabajo, token):
     if destinatario in enviados:
         return {'omitido': 'Destinatario con entrega acreditada'}
     pdf = flujo._pdfs(cita).get(destinatario)
-    if documental and pdf and (pdf.datos_ia_snapshot or {}).get('origen_documental') != huella:
-        pdf = None
+    if documental and pdf:
+        datos_pdf = pdf.datos_ia_snapshot or {}
+        if datos_pdf.get('origen_documental') != huella or datos_pdf.get('proveedor_documental', 'documental') != proveedor:
+            pdf = None
     if etapa.startswith('sintesis_'):
         if flujo._archivo_disponible(pdf):
             return {'datos': pdf.datos_ia_snapshot, 'huella': huella}
@@ -451,6 +483,7 @@ def ejecutar(trabajo, token):
                          gauge_offset=None, gauge_offset_psi=None, mood_valor=None)
         if documental:
             datos['origen_documental'] = huella
+            datos['proveedor_documental'] = proveedor
         # Persist only JSON-safe template data, not response objects.
         from django.core.serializers.json import DjangoJSONEncoder
         return {'datos': json.loads(json.dumps(datos, cls=DjangoJSONEncoder)), 'huella': huella}

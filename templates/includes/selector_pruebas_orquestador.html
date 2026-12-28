@@ -4,9 +4,15 @@
     <h2 id="oc-preview-title">Procesar una cita</h2>
     <p>Elige una cita y revisa el avance del orquestador con sus documentos y entregas reales.</p>
   </div>
-  <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-ejecutar="{% url 'orquestacion_ejecutar_real' 0 %}" data-avance="{% url 'orquestacion_historial' 0 %}">
+  <form id="oc-preview-form" data-recientes="{% url 'orquestacion_citas_prueba' %}" data-ejecutar="{% url 'orquestacion_ejecutar_real' 0 %}" data-avance="{% url 'orquestacion_historial' 0 %}" data-gemini="{% url 'orquestacion_prueba_gemini' %}">
     {% csrf_token %}
-    <label for="oc-preview-cita">Cita reciente</label>
+    <label for="oc-preview-proveedor">Procesamiento</label>
+    <select id="oc-preview-proveedor">
+      <option value="documental">HOPE · Notas del documento</option>
+      <option value="groq">Groq · Cita real</option>
+      <option value="gemini">Gemini · Ejercicio ficticio</option>
+    </select>
+    <label id="oc-preview-cita-label" for="oc-preview-cita">Cita reciente</label>
     <select id="oc-preview-cita" required disabled><option value="">Cargando citas…</option></select>
     <button id="oc-preview-run" type="submit" disabled>Abrir flujo real</button>
   </form>
@@ -20,6 +26,14 @@
     <button type="button" id="oc-preview-confirmar">Confirmar ejecución y envío</button>
     <p id="oc-preview-progreso" role="status" aria-live="polite"></p>
     <ol id="oc-preview-etapas"></ol>
+  </dialog>
+  <dialog id="oc-gemini-dialog" aria-labelledby="oc-gemini-titulo">
+    <header>
+      <h2 id="oc-gemini-titulo">Prueba de bitácora con Gemini</h2>
+      <form method="dialog"><button type="submit">Cerrar</button></form>
+    </header>
+    <p id="oc-gemini-estado" role="status" aria-live="polite"></p>
+    <div id="oc-gemini-resultado"></div>
   </dialog>
 </section>
 <script src="{% static 'js/pruebas_orquestador.js' %}" defer></script>

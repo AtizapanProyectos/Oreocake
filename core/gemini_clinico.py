@@ -20,14 +20,24 @@ CASO_ACADEMICO = {
     'edad': 22,
     'motivo': 'Nervios al hacer una presentación en clase.',
     'material_sesion': (
-        'La persona dijo que anticipó quedarse en blanco durante una exposición. '
-        'El profesional practicó con ella distinguir el pensamiento de lo que observó en clase. '
-        'Acordaron anotar una situación, el pensamiento y la emoción antes de la siguiente práctica.'
+        'Paciente: Llegué con tensión y preocupación por la exposición del viernes. Al pensar en ella '
+        'me digo «me voy a quedar en blanco» y pospongo el ensayo. En la última clase sí logré responder una pregunta.\n'
+        'Psicólogo: Revisamos la secuencia situación, pensamiento, emoción y conducta. Contrastamos la '
+        'predicción con lo que ocurrió al responder en clase y ensayamos la introducción durante dos minutos.\n'
+        'Paciente: Me llevo que sentir nervios no predice cómo me irá. Pude terminar la introducción y salgo '
+        'más tranquila, aunque todavía tengo dudas.\n'
+        'Psicólogo: Damos por cerrada la sesión y acordamos revisar la experiencia la próxima semana. '
+        'La tarea acordada es ensayar la introducción una vez y anotar la situación, el pensamiento, la emoción '
+        'y lo que realmente ocurrió.'
     ),
 }
 INSTRUCCION_ACADEMICA = (
     'El material de entrada es un ejercicio universitario ficticio para el estudio y la práctica de síntesis. '
-    'Redacta los cinco apartados y las dos versiones del reporte con el contenido del ejercicio. '
+    'Completa los cinco campos de la bitácora y las dos versiones del reporte. Distingue la llegada, '
+    'el trabajo en sesión, el aprendizaje expresado por la persona, el cierre y el ejercicio ya acordado. '
+    'En el reporte profesional explica la relación entre el pensamiento anticipatorio y la evitación, '
+    'qué dato apoya esa hipótesis, qué falta comprobar y una herramienta de TCC a considerar. '
+    'El cierre de esta sesión no equivale a un alta clínica. '
 )
 INSTRUCCION = (
     'Redacta en español con rigor clínico y enfoque de terapia cognitivo-conductual. '

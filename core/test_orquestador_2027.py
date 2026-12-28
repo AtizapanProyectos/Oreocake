@@ -221,6 +221,78 @@ class Orquestador2027Tests(TestCase):
             self.assertEqual(error.exception.codigo, 'gemini_clinico_no_disponible')
         enviar.assert_not_called()
 
+    @patch.dict('os.environ', {'HOPE_GEMINI_API_KEY': 'clave-prueba', 'HOPE_GEMINI_MODELO': 'gemini-prueba'})
+    @patch('core.gemini_clinico.requests.post')
+    def test_gemini_de_prueba_informa_la_bitacora_sin_usar_ni_guardar_datos_de_citas(self, enviar):
+        url = reverse('orquestacion_prueba_gemini')
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.client.force_login(self.paciente)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        enviar.assert_not_called()
+
+        self.client.force_login(self.admin)
+        datos = self.respuesta()
+        datos['bitacora'] = {campo: 'Apartado ficticio — revisión' for campo in gemini.CAMPOS}
+        enviar.return_value.json.return_value = {'candidates': [{
+            'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(datos)}]},
+        }]}
+        respuesta = self.client.post(url, {'cita': self.cita.pk, 'texto': 'NO_ENVIAR_A_GEMINI'})
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+        self.assertEqual(respuesta.json()['bitacora'], datos['bitacora'])
+        self.assertEqual(respuesta.json()['transcripcion'], gemini.CASO_ACADEMICO['material_sesion'])
+        self.assertEqual(json.loads(enviar.call_args.kwargs['json']['contents'][0]['parts'][0]['text']),
+                         gemini.CASO_ACADEMICO)
+        self.assertFalse(HistorialClinico.objects.exists())
+        self.assertFalse(EstadoFlujoSesion.objects.exists())
+        self.assertFalse(TrabajoProceso.objects.exists())
+        self.assertFalse(mail.outbox)
+
+    @patch.dict('os.environ', {'HOPE_GROQ_CLINICO_AUTORIZADO': '1', 'GROQ_API_KEY': 'solo-pruebas',
+                               'HOPE_GROQ_MODELO': 'openai/gpt-oss-120b'})
+    @patch('core.groq_clinico.Groq')
+    @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-prueba-groq')
+    @patch('core.views._obtener_logo_base64', return_value='')
+    def test_groq_completa_las_etapas_reales_con_el_modelo_elegido(self, logo, pdf, cliente):
+        self.cita.modalidad = 'En línea'
+        self.cita.id_evento_google = 'evento-groq'
+        self.cita.save(update_fields=['modalidad', 'id_evento_google'])
+        nota = self.respuesta()
+        nota['bitacora'] = {campo: f'Contenido registrado para {campo}.' for campo in gemini.CAMPOS}
+        nota['paciente']['recomendaciones'] = 'Texto sugerido por la IA que queda fuera de la versión del paciente.'
+        completions = cliente.return_value.__enter__.return_value.chat.completions
+        completions.create.return_value.choices = [
+            SimpleNamespace(finish_reason='stop', message=SimpleNamespace(content=json.dumps(nota))),
+        ]
+        cita_real = reverse('orquestacion_ejecutar_real', args=[self.cita.pk])
+        notas = {'title': 'Notas de Gemini', 'fileId': 'notas'}
+        transcripcion = {'title': 'Transcripción', 'fileId': 'transcripcion'}
+        with patch('core.orquestador.timezone.now', return_value=motor.hora_revision(self.cita)), \
+                patch('core.flujo_clinico._leer_meet', return_value=[notas, transcripcion]), \
+                patch('core.flujo_clinico._leer_documentos', side_effect=['Notas ficticias.', 'Transcripción ficticia.']):
+            self.assertEqual(self.client.post(cita_real, {'proveedor': 'gemini'}).status_code, 400)
+            self.assertEqual(self.client.post(cita_real, {'proveedor': 'groq'}).status_code, 202)
+            motor.correr()
+        argumentos = completions.create.call_args.kwargs
+        self.assertEqual(argumentos['model'], 'openai/gpt-oss-120b')
+        self.assertTrue(argumentos['response_format']['json_schema']['strict'])
+        self.assertIn('Transcripción ficticia', argumentos['messages'][1]['content'])
+        guardada = HistorialClinico.objects.get(cita=self.cita)
+        self.assertEqual(guardada.como_llega, nota['bitacora']['como_llega'])
+        self.assertEqual(guardada.recomendaciones, nota['bitacora']['recomendaciones'])
+        self.assertEqual(ReporteClinicoPDF.objects.filter(cita=self.cita, correo_enviado=True).count(), 2)
+        self.assertNotIn(nota['paciente']['recomendaciones'], pdf.call_args_list[0].args[0])
+        self.assertEqual(len(mail.outbox), 2)
+
+    @patch.dict('os.environ', {'GROQ_API_KEY': 'solo-pruebas', 'HOPE_GROQ_CLINICO_AUTORIZADO': '0'})
+    @patch('core.groq_clinico.Groq')
+    def test_groq_no_recibe_material_clinico_sin_habilitacion(self, cliente):
+        from . import groq_clinico
+
+        with self.assertRaises(groq_clinico.ErrorGroq) as error:
+            groq_clinico.generar(self.cita, 'Material que queda dentro de HOPE.', None)
+        self.assertEqual(error.exception.codigo, 'groq_no_autorizado')
+        cliente.assert_not_called()
+
     @patch('core.views._obtener_logo_base64', return_value='')
     @patch('core.views.convertir_html_a_pdf', return_value=b'%PDF-prueba-ficticia')
     def test_prueba_genera_pdfs_y_smtp_solo_a_la_cuenta_administradora(self, convertir, logo):

@@ -7,9 +7,9 @@
 #oc-preview-form button:not(:disabled) {cursor:pointer;}
 #oc-preview-form button:disabled {opacity:.55;}
 #oc-preview-result:empty {display:none;}
-#oc-preview-dialog {position:fixed;inset:0;margin:auto;width:min(42rem,94vw);max-height:88vh;padding:1.4rem;border:1px solid #dce6e2;border-radius:16px;color:#213c3a;background:#fff;overflow:auto;}
-#oc-preview-dialog::backdrop {background:#142b27a6;}
-#oc-preview-dialog header {display:flex;justify-content:space-between;align-items:center;gap:12px;}
+#oc-preview-dialog,#oc-gemini-dialog {position:fixed;inset:0;margin:auto;width:min(42rem,94vw);max-height:88vh;padding:1.4rem;border:1px solid #dce6e2;border-radius:16px;color:#213c3a;background:#fff;overflow:auto;}
+#oc-preview-dialog::backdrop,#oc-gemini-dialog::backdrop {background:#142b27a6;}
+#oc-preview-dialog header,#oc-gemini-dialog header {display:flex;justify-content:space-between;align-items:center;gap:12px;}
 #oc-preview-dialog button {padding:6px 12px;border:1px solid #b5cbc0;border-radius:8px;background:white;color:inherit;cursor:pointer;}
 #oc-preview-dialog #oc-preview-confirmar {background:#24634d;color:white;font-weight:700;margin:.55rem 0;}
 #oc-preview-progreso {padding:.65rem;background:#edf5f1;border-radius:.5rem;font-weight:700;}
@@ -18,4 +18,9 @@
 #oc-preview-etapas .oc-etapa-estado {font-weight:700;color:#375f51;margin-left:.45rem;}
 #oc-preview-etapas li[data-estado="aviso"] .oc-etapa-estado {color:#76521a;}
 #oc-preview-etapas li[data-estado="error"] .oc-etapa-estado {color:#903524;}
+#oc-preview-proveedor {grid-column:1/-1;max-width:430px;}
+#oc-gemini-dialog button {padding:6px 12px;border:1px solid #b5cbc0;border-radius:8px;background:white;color:inherit;cursor:pointer;}
+#oc-gemini-resultado section {padding:.65rem 0;border-bottom:1px solid #dce6e2;}
+#oc-gemini-resultado h3 {font-size:1rem;margin:0;}
+#oc-gemini-resultado p {white-space:pre-wrap;overflow-wrap:anywhere;}
 @media (max-width:520px) {#oc-preview-form {grid-template-columns:1fr;}}

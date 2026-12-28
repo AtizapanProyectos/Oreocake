@@ -16,7 +16,7 @@ from .models import (Cita, TrabajoProceso, EjecucionProceso, EstadoFlujoSesion, 
                      LogEnvioReporteIPP, ReporteClinicoPDF)
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
-from . import prueba_orquestador as pruebas
+from . import gemini_clinico as gemini, prueba_orquestador as pruebas
 
 LABELS = {'sin_solicitud': 'Sin solicitud', 'pendiente': 'Solicitud registrada',
           'espera_dependencia': 'En preparación', 'espera_reintento': 'Reintento programado',
@@ -41,6 +41,7 @@ ACCIONES = {
     'sin_documentos': 'HOPE volverá a buscar las notas y la transcripción en el evento de la cita.',
     'sin_grabacion': 'Vincular el audio de la cita en Grabaciones de Sesiones.',
     'gemini_clinico_no_disponible': 'El flujo real espera una integración autorizada para este uso.',
+    'groq_no_autorizado': 'Verifica la autorización y la clave de Groq en el servicio maestro.',
     'sin_evento': 'Vincular el evento de esta cita o guardar la nota del psicólogo.',
 }
 
@@ -119,6 +120,17 @@ def fila(cita):
 def panel(request):
     return render(request, 'centro_operaciones.html', {'estados': LABELS, 'etapas': ETIQUETAS,
                    'activo': motor.activo(), 'automatico_disponible': motor.automatico_disponible()})
+
+
+@never_cache
+@solo_admin
+@require_POST
+def probar_bitacora_gemini(request):
+    try:
+        respuesta = gemini.generar_demostracion()
+    except gemini.ErrorGemini as exc:
+        return JsonResponse({'mensaje': exc.mensaje}, status=409 if exc.codigo == 'gemini_configuracion' else 502)
+    return JsonResponse({'transcripcion': gemini.CASO_ACADEMICO['material_sesion'], **respuesta})
 
 
 @never_cache
@@ -227,6 +239,9 @@ def ejecutar_cita_real(request, cita_id):
     if not motor.activo():
         return JsonResponse({'mensaje': 'El maestro de HOPE está apagado.'}, status=409)
     alcance = request.POST.get('tipo', 'completo')
+    proveedor = request.POST.get('proveedor') or None
+    if proveedor not in (None, 'documental', 'groq'):
+        return JsonResponse({'mensaje': 'Para citas reales elige procesamiento documental o Groq.'}, status=400)
     if alcance not in ('completo', 'pdf_psicologo'):
         return JsonResponse({'mensaje': 'Alcance de ejecución inválido.'}, status=400)
     cita = Cita.objects.filter(pk=cita_id).first()
@@ -234,12 +249,13 @@ def ejecutar_cita_real(request, cita_id):
         return JsonResponse({'mensaje': 'La cita debe estar confirmada o completada, con psicólogo y sin inasistencia.'}, status=409)
     if motor.inicio(cita) + timedelta(hours=1) > timezone.now():
         return JsonResponse({'mensaje': 'La cita todavía está dentro de su horario programado.'}, status=409)
-    estado = motor.solicitar_documental(cita, request.user, alcance)
+    estado = motor.solicitar_documental(cita, request.user, alcance, proveedor=proveedor)
     mensajes = {
         'registrado': (202, 'Cita registrada. El maestro ejecutará las etapas reales.'),
         'entregado': (200, 'Ambas entregas ya están acreditadas.'),
         'en_curso': (200, 'Esta cita ya tiene una etapa en ejecución.'),
         'entrega_incierta': (409, 'Existe un envío anterior sin confirmación. Revisa su estado antes de solicitar otro.'),
+        'proveedor_fijado': (409, 'Ya hay una entrega registrada. Continúa con el mismo proveedor para el destinatario pendiente.'),
     }
     codigo, mensaje = mensajes[estado]
     return JsonResponse({'estado': estado, 'mensaje': mensaje}, status=codigo)

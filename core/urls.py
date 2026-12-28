@@ -39,6 +39,7 @@ urlpatterns = [
     path('recep-59/agenda/sincronizacion/<int:pk>/', agenda_recepcion.reintentar, name='recepcion_agenda_reintentar'),
     path('panel-admin/api/orquestacion/', centro_operaciones.datos, name='orquestacion_datos'),
     path('panel-admin/api/orquestacion/pruebas/', centro_operaciones.citas_de_prueba, name='orquestacion_citas_prueba'),
+    path('panel-admin/api/orquestacion/pruebas/gemini/', centro_operaciones.probar_bitacora_gemini, name='orquestacion_prueba_gemini'),
     path('panel-admin/api/orquestacion/pruebas/<int:cita_id>/', centro_operaciones.simular_cita, name='orquestacion_simular_cita'),
     path('panel-admin/api/orquestacion/ejecutar/<int:cita_id>/', centro_operaciones.ejecutar_cita_real, name='orquestacion_ejecutar_real'),
     path('panel-admin/api/orquestacion/lote/', centro_operaciones.solicitar, name='orquestacion_lote'),

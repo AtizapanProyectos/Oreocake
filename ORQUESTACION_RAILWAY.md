@@ -54,12 +54,22 @@ Esta ejecución documental usa el contenido dentro de HOPE. Los dos PDF se entre
 destinatarios de la cita y el modal muestra el avance real. Las entregas ya acreditadas se
 conservan y los envíos inciertos quedan pendientes de revisión.
 
-Las variables para diagnósticos internos con el ejercicio ficticio son del servicio web:
+El botón **Probar bitácora con Gemini** ejecuta una transcripción académica fija y muestra los
+apartados y la respuesta clínica en el panel. La prueba trabaja sin seleccionar una cita.
+Sus variables pertenecen al servicio web:
 
 | Variable | Valor |
 |---|---|
 | `HOPE_GEMINI_API_KEY` | Clave del proyecto de Google con facturación activa, guardada como secreto. |
 | `HOPE_GEMINI_MODELO` | Identificador de un modelo Gemini del proyecto con salida JSON estructurada. |
+
+Para las citas reales, el maestro registra el procesamiento elegido por el administrador.
+**Groq** prepara los cinco campos y el reporte profesional a partir de las fuentes de la cita.
+La versión para el paciente conserva los aprendizajes y las recomendaciones registrados por
+el psicólogo. En el servicio **Orquesta Hope**, configura `GROQ_API_KEY` de la cuenta
+autorizada, `HOPE_GROQ_CLINICO_AUTORIZADO=1` y opcionalmente `HOPE_GROQ_MODELO`.
+El modelo predeterminado es `openai/gpt-oss-120b`. Si faltan la habilitación o la clave,
+la etapa queda bloqueada con un diagnóstico en el panel.
 
 La llamada opcional usa un ejercicio universitario fijo. La cita seleccionada, sus
 identificadores, notas y grabaciones quedan fuera de esa solicitud. La clave solo activa
