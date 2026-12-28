@@ -310,6 +310,7 @@ def _validar_respuesta_google(response):
 def _leer_documentos(adjuntos, *, timeout=25):
     # Solo exportación autenticada. Nunca se interpreta una pantalla HTML de login como nota clínica.
     from google.auth.transport.requests import AuthorizedSession
+    from .texto_documental import texto_unicode
     if len(adjuntos) > 8:
         raise PasoBloqueado('El evento contiene más de ocho documentos; revisar la selección antes de procesar.', 'conflicto')
     partes = []
@@ -325,10 +326,11 @@ def _leer_documentos(adjuntos, *, timeout=25):
             response = session.get(f'https://www.googleapis.com/drive/v3/files/{file_id}/export',
                                    params={'mimeType': 'text/plain'}, timeout=timeout)
             _validar_respuesta_google(response)
+            response.encoding = 'utf-8-sig'
             if 'text/html' in response.headers.get('Content-Type', '').lower() or '<html' in response.text[:200].lower():
                 raise PasoBloqueado('Google devolvió una página web en lugar de notas.', 'sin_permisos')
             if response.text.strip():
-                partes.append(response.text.strip())
+                partes.append(texto_unicode(response.text).strip())
     if not partes:
         raise PasoBloqueado('No hay texto extraíble en los documentos adjuntos.')
     return '\n\n'.join(partes)

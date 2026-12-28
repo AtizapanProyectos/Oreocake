@@ -1,18 +1,22 @@
 from datetime import date, datetime, time, timedelta
+from importlib import import_module
+from types import SimpleNamespace
 import base64
 import json
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
+from django.apps import apps
 from django.core import mail
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from . import gemini_clinico as gemini, orquestador as motor
 from .models import (Cita, ControlOrquestador, EsquemaHorarioPsicologo, EstadoFlujoSesion,
                      GrabacionSesion, HistorialClinico, HorarioPersonalizadoDia, PerfilPsicologo,
-                     ReporteClinicoPDF, TrabajoProceso)
+                     LogEnvioReporteIPP, ReporteClinicoPDF, RespuestaFormularioOrganica, TrabajoProceso)
 from .views import obtener_slots_psicologo_para_dia, psicologo_atiende_modalidad
 
 
@@ -292,6 +296,79 @@ class Orquestador2027Tests(TestCase):
         self.client.force_login(self.paciente)
         self.assertEqual(self.client.post(url).status_code, 403)
         self.assertFalse(TrabajoProceso.objects.exists())
+
+    def test_lectura_drive_forza_utf8_y_conserva_los_cuatro_apartados(self):
+        from requests import Response
+        from .flujo_clinico import _leer_documentos
+
+        texto = ('¿Cómo llega el paciente?\nAl inicio describió preocupación.\n'
+                 'Notas privadas del desarrollo\nRegistró el contexto de sus emociones.\n'
+                 '¿Qué se llevó de la sesión?\nIdentificó una situación concreta.\n'
+                 'Cierre y recomendaciones\nAl cierre acordaron el seguimiento.\n'
+                 'Próximos pasos\n* Revisar el registro.')
+        respuesta = Response()
+        respuesta.status_code = 200
+        respuesta.headers['Content-Type'] = 'text/plain'
+        respuesta.encoding = 'ISO-8859-1'
+        respuesta._content = texto.encode('utf-8')
+        with patch('core.flujo_clinico._credenciales'), \
+                patch('google.auth.transport.requests.AuthorizedSession') as sesion:
+            sesion.return_value.__enter__.return_value.get.return_value = respuesta
+            leido = _leer_documentos([{'title': 'Notas de Gemini', 'fileId': 'notas'}])
+        self.assertEqual(leido, texto)
+        almacenado = texto.encode('utf-8').decode('latin-1')
+        datos = motor._datos_documentales(almacenado, None)
+        self.assertIn('describió preocupación', datos['bitacora']['como_llega'])
+        self.assertIn('sus emociones', datos['bitacora']['notas_sesion'])
+        self.assertIn('Identificó', datos['bitacora']['aprendizaje_paciente'])
+        self.assertIn('acordaron el seguimiento', datos['bitacora']['como_se_va'])
+        self.assertIn('por confirmar', datos['bitacora']['recomendaciones'])
+        self.assertIn('\n\nPara revisión profesional', datos['psicologo']['apoyo_ultima_sesion'])
+        self.assertEqual(datos['paciente']['recomendaciones'], '')
+        self.assertLessEqual(len(datos['psicologo']['apoyo_ultima_sesion']), 700)
+
+    def test_reinicio_3130_archiva_la_importacion_sin_borrar_fuentes_ni_ipp(self):
+        reiniciar = import_module('core.migrations.0096_reiniciar_documental_3130').reiniciar
+        cita = Cita.objects.create(pk=3130, paciente=self.paciente, psicologo=self.doctor,
+            fecha=date(2026, 12, 27), hora=time(14), modalidad='En línea', reporte_enviado=True,
+            id_evento_google='evento-original')
+        nota = HistorialClinico.objects.create(cita=cita, paciente=self.paciente, psicologo=self.doctor,
+                                               notas_sesion='Registro importado.')
+        firma = gemini.firma_nota(nota)
+        resto = {'manual_documental': True, 'texto_documental': 'Notas de fuente.',
+                 'documental': {'firma': firma, 'estado': 'Nota incorporada desde la fuente de la cita.'}}
+        estado = EstadoFlujoSesion.objects.create(cita=cita, datos_clinicos=resto,
+            adjuntos=[{'fileId': 'notas-originales'}])
+        ipp = RespuestaFormularioOrganica.objects.create(cita=cita, paciente=self.paciente,
+                                                          respuestas={'ipp_1': 'siempre'}, puntaje=5)
+        reporte = ReporteClinicoPDF.objects.create(cita=cita, paciente=self.paciente, psicologo=self.doctor,
+            tipo_destinatario='paciente', archivo_pdf='archivo-anterior.pdf', correo_enviado=True,
+            datos_ia_snapshot={'origen_documental': firma})
+        log = LogEnvioReporteIPP.objects.create(cita=cita, resultado='Exitoso', tipo_destinatario='paciente')
+        trabajos = motor.registrar(cita, self.admin)
+        trabajos.update(estado='completado')
+        nota.notas_sesion = 'Texto editado por el profesional.'
+        nota.save(update_fields=['notas_sesion'])
+        editor = SimpleNamespace(connection=connection)
+        reiniciar(apps, editor)
+        self.assertTrue(HistorialClinico.objects.filter(pk=nota.pk).exists())
+        nota.notas_sesion = 'Registro importado.'
+        nota.save(update_fields=['notas_sesion'])
+        reiniciar(apps, editor)
+        reiniciar(apps, editor)
+        self.assertFalse(HistorialClinico.objects.filter(pk=nota.pk).exists())
+        self.assertFalse(ReporteClinicoPDF.objects.filter(pk=reporte.pk).exists())
+        self.assertTrue(RespuestaFormularioOrganica.objects.filter(pk=ipp.pk).exists())
+        self.assertTrue(LogEnvioReporteIPP.objects.filter(pk=log.pk).exists())
+        cita.refresh_from_db()
+        self.assertFalse(cita.reporte_enviado)
+        self.assertEqual(cita.id_evento_google, 'evento-original')
+        self.assertEqual(motor._entregas_acreditadas(cita), set())
+        self.assertFalse(trabajos.filter(habilitado=True).exists())
+        estado.refresh_from_db()
+        self.assertEqual(estado.datos_clinicos['texto_documental'], 'Notas de fuente.')
+        self.assertEqual(estado.adjuntos, [{'fileId': 'notas-originales'}])
+        self.assertEqual(estado.datos_clinicos['reinicio_documental']['reportes'][0]['archivo'], 'archivo-anterior.pdf')
 
     def test_comida_en_bloque_personalizado_y_modalidad_inicial(self):
         dia = self.inicio.date() + timedelta(days=14)

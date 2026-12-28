@@ -21,6 +21,7 @@ from .models import (Cita, EstadoFlujoSesion, HistorialClinico, ReporteClinicoPD
                      TrabajoProceso, EjecucionProceso, ControlOrquestador,
                      GrabacionSesion)
 from . import flujo_clinico as flujo, gemini_clinico as gemini
+from .texto_documental import apoyo_revision, distribuir_nota, limitar, texto_unicode
 
 ETAPAS = ('meet', 'lectura', 'ia', 'escritura', 'ipp', 'sintesis_paciente',
           'sintesis_psicologo', 'pdf_paciente', 'pdf_psicologo', 'correo_paciente', 'correo_psicologo')
@@ -95,7 +96,11 @@ def solicitar(cita, usuario, etapa='completo'):
 
 
 def _entregas_acreditadas(cita):
-    return flujo._enviados(cita) | set(cita.logs_envio_ipp.filter(
+    enviados = flujo._enviados(cita)
+    estado = getattr(cita, 'flujo_manual', None)
+    if estado and estado.datos_clinicos.get('reinicio_documental'):
+        return enviados
+    return enviados | set(cita.logs_envio_ipp.filter(
         resultado='Exitoso', tipo_destinatario__in=flujo.DESTINATARIOS
     ).values_list('tipo_destinatario', flat=True))
 
@@ -129,7 +134,7 @@ def reconciliar(limite=100, despues=0):
     ultimo, total = despues, 0
     for cita in flujo._base().filter(pk__gt=despues, estado__in=['Confirmada','Completada']).order_by('pk')[:limite]:
         trabajos = registrar(cita)
-        enviados = flujo._enviados(cita) | set(cita.logs_envio_ipp.filter(resultado='Exitoso', tipo_destinatario__in=flujo.DESTINATARIOS).values_list('tipo_destinatario',flat=True))
+        enviados = _entregas_acreditadas(cita)
         if flujo.DESTINATARIOS.issubset(enviados):
             trabajos.exclude(estado='procesando').update(estado='completado',mensaje='Entregas históricas acreditadas.')
         elif cita.reporte_enviado and not enviados:
@@ -210,23 +215,23 @@ def _documentos_de_sesion(cita, *, documental=False):
     return grupos
 
 
-def _datos_documentales(texto, nota):
-    campos = gemini.nota_campos(nota)
-    if texto:
-        # Conservar la redacción de la fuente y preferir su resumen si lo publicó Meet.
-        resumen = re.search(r'(?ims)^\s*[*# ]*(?:resumen|summary)\s*[*: ]*\r?\n(.*?)(?=^\s*[*# ]*(?:detalles|details|pr[oó]ximos pasos|pasos siguientes|suggested next steps)\b|\Z)', texto)
-        texto = (resumen.group(1).strip() if resumen else texto.strip())[:5200]
-    desarrollo = campos['notas_sesion'].strip()
-    bitacora = dict.fromkeys(gemini.CAMPOS, '')
-    bitacora['notas_sesion'] = texto if texto and texto != desarrollo else ''
-    recomendaciones = campos['recomendaciones'].strip()[:1600]
-    aprendizaje = campos['aprendizaje_paciente'].strip()[:1600]
+def _datos_documentales(texto, nota, *, nota_importada=False):
+    campos = {campo: texto_unicode(valor).strip() for campo, valor in
+              gemini.nota_campos(None if nota_importada else nota).items()}
+    bitacora = {campo: valor if valor != campos[campo] else ''
+                for campo, valor in distribuir_nota(texto).items()}
+    desarrollo = bitacora['notas_sesion'] or campos['notas_sesion']
+    seguimiento = apoyo_revision(texto)
+    apoyo = limitar(desarrollo, 700 - len(seguimiento) - 2 if seguimiento else 700)
+    recomendaciones = limitar(campos['recomendaciones'], 765)
+    aprendizaje = limitar(campos['aprendizaje_paciente'], 765)
     return {
         'bitacora': bitacora,
         'paciente': {'objetivo_tarea': aprendizaje, 'recomendaciones': recomendaciones},
-        'psicologo': {'como_llegaste_hope': campos['como_llega'].strip()[:1600],
-                      'apoyo_ultima_sesion': (texto or desarrollo)[:5200],
-                      'objetivo_tarea': aprendizaje, 'recomendaciones': recomendaciones},
+        'psicologo': {'como_llegaste_hope': limitar(campos['como_llega'] or bitacora['como_llega'], 800),
+                      'apoyo_ultima_sesion': '\n\n'.join(filter(None, (apoyo, seguimiento))),
+                      'objetivo_tarea': aprendizaje or limitar(bitacora['aprendizaje_paciente'], 780),
+                      'recomendaciones': recomendaciones or limitar(bitacora['recomendaciones'], 780)},
     }
 
 
@@ -293,9 +298,13 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
         if not texto.strip() and not (documental and nota_valida(cita)):
             raise Incidencia('sin_material', 'Esta cita todavía no tiene material de la sesión.', 'espera_dependencia')
         firma = gemini.firma_nota(nota)
-        datos = _datos_documentales(texto, nota) if documental else gemini.generar(cita, texto, nota)
+        revision = estado.datos_clinicos.get(clave_revision, {})
+        nota_importada = documental and revision.get('firma') == firma and (
+            revision.get('nota_importada') or revision.get('estado') == 'Nota incorporada desde la fuente de la cita.')
+        datos = (_datos_documentales(texto, nota, nota_importada=nota_importada) if documental else
+                 gemini.generar(cita, texto, nota))
         _comprobar_token(trabajo, token)
-        estado.datos_clinicos[clave_pendiente] = {'firma': firma, 'datos': datos}
+        estado.datos_clinicos[clave_pendiente] = {'firma': firma, 'datos': datos, 'nota_importada': bool(nota_importada)}
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
         if documental:
             return {'detalle': 'Check-In preparado a partir del material real de la cita.'}
@@ -330,6 +339,8 @@ def _etapa_2027(cita, nota, estado, trabajo, token, *, documental=False):
             'firma': gemini.firma_nota(nota), 'estado': resultado, 'complemento': complemento,
             'paciente': datos['paciente'], 'psicologo': datos['psicologo'],
         }
+        if documental:
+            estado.datos_clinicos[clave_revision]['nota_importada'] = not manual or pendiente.get('nota_importada', False)
         estado.datos_clinicos.pop(clave_pendiente, None)
         estado.save(update_fields=('datos_clinicos', 'actualizado'))
     return {'detalle': resultado}

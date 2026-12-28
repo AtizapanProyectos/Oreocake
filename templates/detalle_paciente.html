@@ -427,10 +427,16 @@
                         {% with documento=sesion.cita.flujo_manual.datos_clinicos.documental %}
                             {% if documento %}
                                 <p class="session-badge badge-bitacora">{{ documento.estado }}</p>
-                                {% if documento.complemento.notas_sesion %}
+                                {% if documento.complemento %}
                                 <div class="timeline-node node-teal-brand">
                                     <h4>Anexo de la fuente de la sesión</h4>
-                                    <p>{{ documento.complemento.notas_sesion|linebreaksbr }}</p>
+                                    {% with anexo=documento.complemento %}
+                                    {% if anexo.como_llega %}<p><strong>Cómo llega</strong><br>{{ anexo.como_llega|linebreaksbr }}</p>{% endif %}
+                                    {% if anexo.notas_sesion %}<p><strong>Desarrollo</strong><br>{{ anexo.notas_sesion|linebreaksbr }}</p>{% endif %}
+                                    {% if anexo.aprendizaje_paciente %}<p><strong>Aprendizaje</strong><br>{{ anexo.aprendizaje_paciente|linebreaksbr }}</p>{% endif %}
+                                    {% if anexo.como_se_va %}<p><strong>Cierre</strong><br>{{ anexo.como_se_va|linebreaksbr }}</p>{% endif %}
+                                    {% if anexo.recomendaciones %}<p><strong>Recomendaciones</strong><br>{{ anexo.recomendaciones|linebreaksbr }}</p>{% endif %}
+                                    {% endwith %}
                                 </div>
                                 {% endif %}
                             {% endif %}
@@ -454,12 +460,10 @@
                             <i class="fas fa-edit"></i> Corregir / Editar esta Bitácora
                         </button>
 
-                        {% if h.como_llega %}
                         <div class="timeline-node node-purple-brand">
                             <p class="node-title" style="color:var(--c-purple);">1. ¿Cómo llega el paciente?</p>
-                            <p class="node-content">{{ h.como_llega|linebreaksbr }}</p>
+                            <p class="node-content">{{ h.como_llega|default:'No registrado'|linebreaksbr }}</p>
                         </div>
-                        {% endif %}
 
                         <div class="timeline-node node-teal-brand">
                             <p class="node-title" style="color:var(--c-teal);">2. Notas privadas del desarrollo</p>
@@ -469,17 +473,15 @@
                         <div class="timeline-node node-orange-brand">
                             <p class="node-title" style="color:var(--c-orange);"><i class="fas fa-star"></i> 3. ¿Qué se llevó de la sesión?</p>
                             <p class="node-content" style="font-style:italic;background:#fffaf0;padding:15px;border-radius:10px;border:1px solid #ffedd5;">
-                                "{{ h.aprendizaje_paciente|default:'No registrado' }}"
+                                {{ h.aprendizaje_paciente|default:'No registrado'|linebreaksbr }}
                             </p>
                         </div>
 
-                        {% if h.como_se_va or h.recomendaciones %}
                         <div class="timeline-node node-pink-brand">
                             <p class="node-title" style="color:var(--c-pink);">4. Cierre y Recomendaciones</p>
-                            <p class="node-content" style="margin-bottom:10px;"><strong>Alta:</strong> {{ h.como_se_va|default:'-'|linebreaksbr }}</p>
-                            <p class="node-content"><strong>Recomendaciones:</strong> {{ h.recomendaciones|default:'-'|linebreaksbr }}</p>
+                            <p class="node-content" style="margin-bottom:10px;"><strong>Cierre o alta:</strong> {{ h.como_se_va|default:'No registrado'|linebreaksbr }}</p>
+                            <p class="node-content"><strong>Recomendaciones:</strong> {{ h.recomendaciones|default:'No registradas'|linebreaksbr }}</p>
                         </div>
-                        {% endif %}
 
                         {% if h.archivo_adjunto %}
                         <div style="margin-top:20px;border-top:1px solid #e2e8f0;padding-top:15px;">

@@ -7154,8 +7154,9 @@ def _construir_datos_checkin_paciente(paciente, cita=None, *, datos_gemini=None,
         recomendaciones = _ajustar_texto_a_longitud_exacta(recomendaciones_fallback, 765)
 
     if datos_gemini is not None:
-        objetivo_tarea = datos_gemini['objetivo_tarea'] or 'Sin información registrada para este apartado.'
-        recomendaciones = datos_gemini['recomendaciones'] or 'Sin información registrada para este apartado.'
+        from .texto_documental import limitar
+        objetivo_tarea = limitar(datos_gemini['objetivo_tarea'], 765) or 'Sin información registrada para este apartado.'
+        recomendaciones = limitar(datos_gemini['recomendaciones'], 765) or 'Sin información registrada para este apartado.'
 
     return {
         'ipp_no_registrado': ipp_no_registrado,
@@ -7404,10 +7405,11 @@ def _construir_datos_checkin_psicologo(paciente, cita=None, *, datos_gemini=None
         recomendaciones = _ajustar_texto_a_longitud_exacta(recomendaciones_fallback, 780)
 
     if datos_gemini is not None:
-        como_llegaste_hope = datos_gemini['como_llegaste_hope'] or 'Sin información registrada para este apartado.'
-        apoyo_ultima_sesion = datos_gemini['apoyo_ultima_sesion'] or 'Sin información registrada para este apartado.'
-        objetivo_tarea = datos_gemini['objetivo_tarea'] or 'Sin información registrada para este apartado.'
-        recomendaciones = datos_gemini['recomendaciones'] or 'Sin información registrada para este apartado.'
+        from .texto_documental import limitar
+        como_llegaste_hope = limitar(datos_gemini['como_llegaste_hope'], 800) or 'Sin información registrada para este apartado.'
+        apoyo_ultima_sesion = limitar(datos_gemini['apoyo_ultima_sesion'], 700) or 'Sin información registrada para este apartado.'
+        objetivo_tarea = limitar(datos_gemini['objetivo_tarea'], 780) or 'Sin información registrada para este apartado.'
+        recomendaciones = limitar(datos_gemini['recomendaciones'], 780) or 'Sin información registrada para este apartado.'
 
     return {
         'ipp_no_registrado': ipp_no_registrado,

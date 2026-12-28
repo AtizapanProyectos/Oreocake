@@ -7,11 +7,13 @@ from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import render, get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from .flujo_clinico import solo_admin, _ipp
-from .models import Cita, TrabajoProceso, EjecucionProceso, ControlOrquestador, LogEnvioReporteIPP, ReporteClinicoPDF
+from .models import (Cita, TrabajoProceso, EjecucionProceso, EstadoFlujoSesion, ControlOrquestador,
+                     LogEnvioReporteIPP, ReporteClinicoPDF)
 from .models import SolicitudLoteSesion
 from . import orquestador as motor
 from . import prueba_orquestador as pruebas
@@ -176,10 +178,11 @@ def datos(request):
         control = ControlOrquestador.objects.filter(clave='maestro', vence__gt=timezone.now()).exists()
         ultimo_intento = EjecucionProceso.objects.order_by('-pk').values_list('inicio', flat=True).first()
         entregado = {}
+        reinicio = EstadoFlujoSesion.objects.filter(cita_id=OuterRef('pk'), datos_clinicos__has_key='reinicio_documental')
         for tipo in ('paciente', 'psicologo'):
             reportes = ReporteClinicoPDF.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, correo_enviado=True)
             logs = LogEnvioReporteIPP.objects.filter(cita_id=OuterRef('pk'), tipo_destinatario=tipo, resultado='Exitoso')
-            entregado[tipo] = Exists(reportes) | Exists(logs)
+            entregado[tipo] = Exists(reportes) | (Exists(logs) & ~Exists(reinicio))
         conteo = qs.annotate(envio_paciente=entregado['paciente'], envio_psicologo=entregado['psicologo'])
         enviada = Q(envio_paciente=True, envio_psicologo=True)
         problema = (Q(estado_visual__in=['bloqueado', 'revision_manual', 'espera_reintento']) |
@@ -203,9 +206,14 @@ def datos(request):
 @never_cache
 @solo_admin
 def historial(request, cita_id):
-    cita = get_object_or_404(Cita.objects.select_related('paciente', 'psicologo__usuario', 'evaluacion_servicio').prefetch_related(
+    cita = get_object_or_404(Cita.objects.select_related('paciente', 'psicologo__usuario', 'evaluacion_servicio', 'flujo_manual').prefetch_related(
         'respuestas_formulario_organico', Prefetch('trabajos_proceso', queryset=TrabajoProceso.objects.defer('resultado'))), pk=cita_id)
-    eventos = EjecucionProceso.objects.filter(trabajo__cita_id=cita_id).select_related('responsable','trabajo').order_by('-inicio')[:100]
+    eventos = EjecucionProceso.objects.filter(trabajo__cita_id=cita_id).select_related('responsable','trabajo')
+    estado = getattr(cita, 'flujo_manual', None)
+    reinicio = estado.datos_clinicos.get('reinicio_documental') if estado else None
+    if reinicio:
+        eventos = eventos.filter(inicio__gte=parse_datetime(reinicio['fecha']))
+    eventos = eventos.order_by('-inicio')[:100]
     ipp = {'respondido': bool(_ipp(cita)), 'url': reverse('ipp_cita_paciente', args=[cita.pk]) if motor.elegible(cita) else None}
     return JsonResponse({'fila':fila(cita), 'ipp':ipp, 'eventos':[{'etapa': ETIQUETAS[e.trabajo.etapa], 'estado':LABELS[e.estado], 'error':e.error,
         'inicio':e.inicio.isoformat(), 'duracion_ms':e.duracion_ms,
