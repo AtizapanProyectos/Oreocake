@@ -1398,47 +1398,63 @@
       overflow: hidden;
     }
 
-    .media-hope-section { background: #eee8fa; color: #24183d; text-align: left; }
-    .media-hope-wrap { max-width: 1200px; margin: auto; }
+    .media-hope-section {
+      background: radial-gradient(ellipse at top left, #f3eafd, transparent 58%), #fdfafd;
+      color: #24183d; text-align: left;
+    }
+    .media-hope-wrap { max-width: 1100px; margin: auto; }
     .media-hope-header {
-      display: flex; justify-content: space-between; align-items: flex-end; gap: 28px;
-      padding: 0 0 24px; border-bottom: 1px solid #bdb0d4; margin-bottom: 26px;
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
+      margin-bottom: 18px;
     }
     .media-hope-header h2 {
-      color: #24183d; font: 800 clamp(2.3rem, 5vw, 4rem)/1.02 var(--font-h);
-      letter-spacing: -.04em; margin: 0 0 10px;
+      color: #24183d; font: 800 clamp(1.9rem, 4vw, 3.1rem)/1.05 var(--font-h);
+      letter-spacing: -.035em; margin: 0 0 7px;
     }
     .media-hope-header p { color: #4c405f; margin: 0; font-size: 1rem; }
     .media-hope-controls { display: flex; gap: 8px; }
     .media-hope-controls button {
-      width: 45px; height: 45px; border: 1px solid #513580; border-radius: 50%;
-      background: #513580; color: #fff; cursor: pointer;
+      width: 44px; height: 44px; border: 1px solid #ddd0ed; border-radius: 50%;
+      background: #fff; color: #513580; cursor: pointer;
     }
-    .media-hope-controls button:disabled { background: transparent; color: #675a79; border-color: #a59ab6; cursor: default; }
+    .media-hope-controls button:hover:not(:disabled) { background: #513580; color: #fff; }
+    .media-hope-controls button:disabled { background: transparent; color: #796d8a; cursor: default; }
     .media-hope-track {
-      display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory;
-      padding-bottom: 14px; scrollbar-color: #8f79b4 #e4daf4;
+      display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory;
+      scroll-padding-inline: 4px; padding: 6px 4px 16px; scrollbar-color: #9878b8 #ede5f5;
     }
     .media-hope-card {
-      flex: 0 0 calc((100% - 18px) / 2); min-width: 0; scroll-snap-align: start;
-      display: grid; grid-template-columns: 1fr minmax(100px, 33%);
-      background: #fff; border-left: 5px solid #6745a3; border-radius: 12px;
-      overflow: hidden; overflow-wrap: anywhere;
+      --medios-fondo: #f1e7fc; --medios-tinta: #573780;
+      flex: 0 0 calc((100% - 16px) / 2); min-width: 0; scroll-snap-align: start;
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); gap: 14px;
+      padding: 12px; background: #fff; border: 1px solid #e9dfef; border-radius: 20px;
+      box-shadow: 0 6px 16px #40284c12; overflow-wrap: anywhere;
     }
-    .media-hope-copy { display: flex; flex-direction: column; align-items: flex-start; padding: clamp(16px, 2.5vw, 28px); }
-    .media-hope-meta { color: #50317e; font-size: .82rem; font-weight: 750; margin: 0 0 10px; }
-    .media-hope-copy h3 { color: #24183d; font-size: clamp(1.2rem, 2vw, 1.7rem); line-height: 1.15; margin: 0 0 9px; }
-    .media-hope-summary { color: #433951; line-height: 1.5; margin: 0 0 18px; }
-    .media-hope-copy a { color: #472777; font-weight: 800; margin-top: auto; text-underline-offset: 4px; }
-    .media-hope-image { min-height: 165px; background: #ddd0f0; position: relative; }
+    .media-hope-card:nth-child(3n + 2) { --medios-fondo: #fbe8ee; --medios-tinta: #8a3555; }
+    .media-hope-card:nth-child(3n + 3) { --medios-fondo: #e3f4ef; --medios-tinta: #235d50; }
+    .media-hope-copy { display: flex; flex-direction: column; align-items: flex-start; padding: 4px 0 4px 4px; }
+    .media-hope-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 0 8px; }
+    .media-hope-source {
+      color: var(--medios-tinta); background: var(--medios-fondo); border-radius: 999px;
+      padding: 3px 9px; font-weight: 800; font-size: .75rem;
+    }
+    .media-hope-meta time { color: #61556d; font-size: .73rem; }
+    .media-hope-copy h3 { color: #24183d; font-size: clamp(.99rem, 1.65vw, 1.32rem); line-height: 1.23; margin: 0 0 6px; }
+    .media-hope-summary {
+      color: #433951; font-size: .89rem; line-height: 1.45; margin: 0 0 10px;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+    }
+    .media-hope-copy a { color: var(--medios-tinta); font-size: .86rem; font-weight: 800; margin-top: auto; text-underline-offset: 4px; }
+    .media-hope-image { min-height: 142px; border-radius: 14px; overflow: hidden; background: var(--medios-fondo); position: relative; }
     .media-hope-image img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
-    .media-hope-image i { display: grid; place-items: center; height: 100%; color: #553585; font-size: 2.2rem; }
+    .media-hope-image i { display: grid; place-items: center; height: 100%; color: var(--medios-tinta); font-size: 2rem; }
     .media-hope-section :focus-visible { outline: 3px solid #6d3682; outline-offset: 3px; }
-    @media (max-width: 840px) { .media-hope-card { flex-basis: 88%; } }
+    @media (max-width: 850px) { .media-hope-card { flex-basis: 84%; } }
     @media (max-width: 480px) {
-      .media-hope-header { align-items: flex-start; flex-direction: column; gap: 16px; }
-      .media-hope-card { flex-basis: 100%; grid-template-columns: 1fr; }
-      .media-hope-image { grid-row: 1; min-height: 135px; }
+      .media-hope-header { align-items: flex-start; flex-wrap: wrap; }
+      .media-hope-card { flex-basis: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 37%); gap: 9px; padding: 9px; }
+      .media-hope-image { min-height: 124px; }
+      .media-hope-summary { -webkit-line-clamp: 2; }
     }
 
     .blog-header-container {
@@ -2081,9 +2097,9 @@
           {% for mencion in menciones_medios %}
           <article class="media-hope-card" data-carousel-slide>
             <div class="media-hope-copy">
-              <p class="media-hope-meta">{{ mencion.medio }} · <time datetime="{{ mencion.fecha_publicacion|date:'Y-m-d' }}">{{ mencion.fecha_publicacion|date:'d M Y' }}</time></p>
+              <p class="media-hope-meta"><span class="media-hope-source">{{ mencion.medio }}</span> <time datetime="{{ mencion.fecha_publicacion|date:'Y-m-d' }}">{{ mencion.fecha_publicacion|date:'d M Y' }}</time></p>
               <h3>{{ mencion.titulo }}</h3>
-              <p class="media-hope-summary">{{ mencion.resumen|truncatewords:36 }}</p>
+              <p class="media-hope-summary">{{ mencion.resumen|truncatewords:28 }}</p>
               <a href="{% url 'detalle_mencion_medios' mencion.slug %}" aria-label="Leer la nota: {{ mencion.titulo }}">Leer la nota <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
             </div>
             <div class="media-hope-image" aria-hidden="true">
