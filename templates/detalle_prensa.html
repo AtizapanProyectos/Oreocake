@@ -88,13 +88,15 @@
 </style>
 
 <div class="blog-entry-section">
+    {% if not es_mencion_medios %}
     <div class="floating-decoration" style="top: 10%; left: 5%;">✨</div>
     <div class="floating-decoration" style="bottom: 20%; right: 5%; animation-delay: 2s;">💜</div>
+    {% endif %}
     
     <div class="article-post">
         <!-- Botón para regresar -->
         <a href="{% url 'inicio' %}#{% if es_mencion_medios %}hope-en-los-medios{% else %}blog{% endif %}" style="display: inline-block; margin-bottom: 20px; color: #F85B8C; font-weight: 800; text-decoration: none; font-family: 'Outfit', sans-serif;">
-            <i class="fas fa-arrow-left"></i> Volver al inicio
+            {% if not es_mencion_medios %}<i class="fas fa-arrow-left"></i>{% endif %} Volver al inicio
         </a>
         <br>
         
@@ -112,7 +114,7 @@
 
         {% if es_mencion_medios and articulo.url_original %}
         <a class="media-enlace-original" href="{{ articulo.url_original }}">
-            Leer la publicación original en {{ articulo.medio }} <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
+            Leer la publicación original en {{ articulo.medio }}
         </a>
         {% endif %}
 
@@ -127,7 +129,7 @@
         <div style="text-align: center; margin-top: 50px; padding-top: 40px; border-top: 2px dashed rgba(248,91,140,0.3);">
             <p style="font-weight: 800; color: #5A3FA3; margin-bottom: 20px; font-size: 1.2rem;">¿Te sentiste identificado/a? No tienes que hacerlo solo/a.</p>
             <a href="{% url 'inicio' %}" style="background: #5A3FA3; color: white; border-radius: 100px; padding: 20px 45px; box-shadow: 0 10px 30px rgba(90,63,163,0.3); font-size: 1.1rem; border: none; text-decoration: none; display: inline-block; font-family: 'Outfit', sans-serif; font-weight: 800;">
-                Quiero iniciar mi proceso <i class="fas fa-heart"></i>
+                Quiero iniciar mi proceso {% if not es_mencion_medios %}<i class="fas fa-heart"></i>{% endif %}
             </a>
         </div>
     </div>
