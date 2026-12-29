@@ -986,6 +986,8 @@ class MencionMedios(models.Model):
     url_original = models.URLField('Enlace a la publicación original', blank=True)
     imagen = models.ImageField(upload_to='medios_hope/', blank=True)
     imagen_url_externa = models.URLField(blank=True)
+    logo_medio = models.ImageField('Logo del medio', upload_to='medios_hope/logos/', blank=True,
+                                  help_text='Opcional. Se muestra sobre la imagen de la noticia.')
     fecha_publicacion = models.DateField(default=timezone.localdate)
     publicado = models.BooleanField(default=True, help_text='Desmarca esta casilla para guardar un borrador.')
 

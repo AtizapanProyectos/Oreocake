@@ -51,7 +51,15 @@ def servir_media(request, path, document_root):
         raise Http404
     if carpetas[0] in {'consentimientos', 'repositorio_clinico', 'comprobantes_transferencia'}:
         return descargar_media_clinica(request, relativo)
-    if carpetas[0] not in {'fotos_doctores', 'fotos_doctors', 'prensa'} or (
+    if carpetas[0] == 'medios_hope' and not request.user.has_perm('core.change_mencionmedios'):
+        from django.db.models import Q
+        from django.utils import timezone
+        from core.models import MencionMedios
+
+        if not MencionMedios.objects.filter(publicado=True, fecha_publicacion__lte=timezone.localdate()).filter(
+                Q(imagen=relativo) | Q(logo_medio=relativo)).exists():
+            raise Http404
+    if carpetas[0] not in {'fotos_doctores', 'fotos_doctors', 'prensa', 'medios_hope'} or (
         destino.relative_to(raiz_media).parts[:1] != carpetas[:1]
     ):
         raise Http404
