@@ -117,6 +117,7 @@ urlpatterns = [
     path('api/chat/historial/<int:usuario_id>/', views.obtener_mensajes_chat, name='obtener_mensajes_chat'),
     path('api/chat/contactos/', views.obtener_contactos_chat, name='obtener_contactos_chat'),
     path('blog/<slug:slug>/', views.detalle_prensa, name='detalle_prensa'),
+    path('hope-en-los-medios/<slug:slug>/', views.detalle_mencion_medios, name='detalle_mencion_medios'),
     path('talleres/', views.talleres_view, name='talleres'),
     path('api/registrar-taller/', views.procesar_registro_taller, name='registrar_taller_ajax'),
     path('reagendar-cita/', views.reagendar_cita_ajax, name='reagendar_cita'),

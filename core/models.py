@@ -977,6 +977,31 @@ class ArticuloPrensa(models.Model):
         # 3. Fallback: Si no tiene ninguna, muestra una imagen por defecto para no romper el diseño
         return '/static/img/default-blog.jpg'
 
+class MencionMedios(models.Model):
+    titulo = models.CharField('Título', max_length=150)
+    slug = models.SlugField(unique=True, max_length=150)
+    medio = models.CharField('Nombre del medio', max_length=120)
+    resumen = models.TextField()
+    contenido = models.TextField(blank=True, help_text='Texto para la página de HOPE. Puede quedar vacío si agregas el enlace original.')
+    url_original = models.URLField('Enlace a la publicación original', blank=True)
+    imagen = models.ImageField(upload_to='medios_hope/', blank=True)
+    imagen_url_externa = models.URLField(blank=True)
+    fecha_publicacion = models.DateField(default=timezone.localdate)
+    publicado = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = 'mención en medios'
+        verbose_name_plural = 'HOPE en los medios'
+        ordering = ['-fecha_publicacion', '-pk']
+        indexes = [models.Index(fields=['publicado', 'fecha_publicacion'], name='medios_hope_publicacion_idx')]
+
+    def __str__(self):
+        return self.titulo
+
+    def get_imagen(self):
+        return self.imagen.url if self.imagen else self.imagen_url_externa
+
+
 class RegistroTallerPublico(models.Model):
     nombre = models.CharField(max_length=100, db_index=True)
     telefono = models.CharField(max_length=20, db_index=True)

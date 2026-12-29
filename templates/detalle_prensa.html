@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}{{ articulo.titulo }} | Blog HOPE{% endblock %}
+{% block title %}{{ articulo.titulo }} | {% if es_mencion_medios %}HOPE en los medios{% else %}Blog HOPE{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -79,13 +79,13 @@
     
     <div class="article-post">
         <!-- Botón para regresar -->
-        <a href="{% url 'inicio' %}#blog" style="display: inline-block; margin-bottom: 20px; color: #F85B8C; font-weight: 800; text-decoration: none; font-family: 'Outfit', sans-serif;">
+        <a href="{% url 'inicio' %}#{% if es_mencion_medios %}hope-en-los-medios{% else %}blog{% endif %}" style="display: inline-block; margin-bottom: 20px; color: #F85B8C; font-weight: 800; text-decoration: none; font-family: 'Outfit', sans-serif;">
             <i class="fas fa-arrow-left"></i> Volver al inicio
         </a>
         <br>
         
         <span style="background: white; color: #F85B8C; margin-bottom: 20px; display: inline-block; box-shadow: 0 4px 15px rgba(248,91,140,0.08); padding: 8px 18px; border-radius: 100px; font-weight: 800; font-family: 'Outfit', sans-serif; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">
-            Lectura Recomendada
+            {% if es_mencion_medios %}{{ articulo.medio }}{% else %}Lectura Recomendada{% endif %}
         </span>
         
         <h2>{{ articulo.titulo }}</h2>
@@ -97,8 +97,12 @@
         {% endif %}
 
         <div style="font-size: 1.1rem; color: #64748b; line-height: 1.8;">
-            <!-- La etiqueta 'safe' permite que el texto que escribas en el admin renderice el HTML (negritas, listas, etc) -->
-            {{ articulo.contenido|safe }}
+            {% if es_mencion_medios %}
+                {{ articulo.contenido|default:articulo.resumen|linebreaks }}
+                {% if articulo.url_original %}<p><a href="{{ articulo.url_original }}">Leer la publicación original en {{ articulo.medio }}</a></p>{% endif %}
+            {% else %}
+                {{ articulo.contenido|safe }}
+            {% endif %}
         </div>
 
         <div style="text-align: center; margin-top: 50px; padding-top: 40px; border-top: 2px dashed rgba(248,91,140,0.3);">

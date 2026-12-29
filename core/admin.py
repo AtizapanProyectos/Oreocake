@@ -219,6 +219,14 @@ class ArticuloPrensaAdmin(admin.ModelAdmin):
     list_filter = ('fecha_publicacion', 'publicado')
 
 
+@admin.register(MencionMedios)
+class MencionMediosAdmin(admin.ModelAdmin):
+    list_display = ('titulo', 'medio', 'fecha_publicacion', 'publicado')
+    list_filter = ('publicado', 'fecha_publicacion')
+    search_fields = ('titulo', 'medio')
+    prepopulated_fields = {'slug': ('titulo',)}
+
+
 admin.site.register(RegistroTallerPublico)
 
 

@@ -1398,6 +1398,28 @@
       overflow: hidden;
     }
 
+    .media-hope-section {
+      background: radial-gradient(ellipse at top right, #5a3fa3, transparent 65%), #241843;
+    }
+
+    .media-hope-section .blog-main-title { color: #fff; }
+    .media-hope-section .blog-subtitle-text { color: #eee7ff; }
+    .media-hope-section .blog-card { border: 1px solid #ded2f5; }
+    .media-hope-section .blog-dot { background: #ab96cf; }
+    .media-hope-section .blog-dot.active { background: #fbb8d3; }
+    .media-hope-section .blog-empty-state { color: #eee7ff; }
+    .media-hope-placeholder {
+      display: grid;
+      place-items: center;
+      height: 100%;
+      padding: 60px 26px 24px;
+      text-align: center;
+      overflow-wrap: anywhere;
+      background: linear-gradient(150deg, #f0e8ff, #ffe5ef);
+      color: #432976;
+      font: 800 clamp(1.2rem, 2.5vw, 2rem) var(--font-h);
+    }
+
     .blog-header-container {
       max-width: 1200px;
       margin: 0 auto 35px auto;
@@ -2015,6 +2037,54 @@
       </div>
     </section>
 
+
+    <section id="hope-en-los-medios" class="section blog-section media-hope-section" aria-labelledby="hope-medios-titulo">
+      <div class="blog-header-container">
+        <div class="blog-header-text">
+          <h2 id="hope-medios-titulo" class="section-title blog-main-title">HOPE en los medios</h2>
+          <p class="blog-subtitle-text">Entrevistas, publicaciones y apariciones de Espacio HOPE.</p>
+        </div>
+        {% if menciones_medios|length > 1 %}
+        <div class="blog-nav-controls">
+          <button type="button" class="blog-carousel-btn" id="mediaHopePrev" aria-controls="mediaHopeTrack" aria-label="Mención anterior">
+            <i class="fas fa-chevron-left" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="blog-carousel-btn" id="mediaHopeNext" aria-controls="mediaHopeTrack" aria-label="Siguiente mención">
+            <i class="fas fa-chevron-right" aria-hidden="true"></i>
+          </button>
+        </div>
+        {% endif %}
+      </div>
+      <div class="blog-carousel-outer">
+        <div class="blog-carousel-track" id="mediaHopeTrack">
+          {% for mencion in menciones_medios %}
+          <div class="blog-carousel-slide">
+            <a href="{% url 'detalle_mencion_medios' mencion.slug %}" class="blog-card-link">
+              <article class="blog-card">
+                <div class="blog-card-img-wrap">
+                  {% with imagen=mencion.get_imagen %}
+                    {% if imagen %}<img src="{{ imagen }}" alt="" loading="lazy">
+                    {% else %}<div class="media-hope-placeholder" aria-hidden="true">{{ mencion.medio }}</div>{% endif %}
+                  {% endwith %}
+                  <span class="blog-card-category-badge">{{ mencion.medio }}</span>
+                </div>
+                <div class="blog-card-body">
+                  <h3 class="blog-card-title">{{ mencion.titulo }}</h3>
+                  <p class="blog-card-excerpt">{{ mencion.resumen }}</p>
+                  <div class="blog-card-footer">
+                    <span class="blog-card-cta">Leer la nota <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
+                  </div>
+                </div>
+              </article>
+            </a>
+          </div>
+          {% empty %}
+          <p class="blog-empty-state">Próximamente encontrarás aquí nuestras apariciones en medios.</p>
+          {% endfor %}
+        </div>
+      </div>
+      {% if menciones_medios|length > 1 %}<div class="blog-carousel-indicators" id="mediaHopeDots"></div>{% endif %}
+    </section>
 
     <!-- BLOG -->
     <!-- BLOG DINÁMICO EN FORMATO CARRUSEL -->
@@ -3882,11 +3952,11 @@
     }
 
     // ── LÓGICA DEL CARRUSEL DE BLOG ──
-    (function initBlogCarousel() {
-      const track = document.getElementById('blogCarouselTrack');
-      const prevBtn = document.getElementById('blogCarouselPrev');
-      const nextBtn = document.getElementById('blogCarouselNext');
-      const dotsContainer = document.getElementById('blogCarouselDots');
+    function initPrensaCarousel(prefijo, etiqueta) {
+      const track = document.getElementById(prefijo + 'Track');
+      const prevBtn = document.getElementById(prefijo + 'Prev');
+      const nextBtn = document.getElementById(prefijo + 'Next');
+      const dotsContainer = document.getElementById(prefijo + 'Dots');
 
       if (!track) return;
 
@@ -3904,7 +3974,7 @@
           const dot = document.createElement('button');
           dot.type = 'button';
           dot.className = 'blog-dot' + (i === 0 ? ' active' : '');
-          dot.setAttribute('aria-label', `Ir al artículo ${i + 1}`);
+          dot.setAttribute('aria-label', `${etiqueta} ${i + 1}`);
           dot.addEventListener('click', () => {
             const slideWidth = slides[0].offsetWidth + 28;
             track.scrollTo({ left: slideWidth * i, behavior: 'smooth' });
@@ -3998,7 +4068,9 @@
       // Estado inicial
       window.addEventListener('resize', updateCarouselState);
       setTimeout(updateCarouselState, 150);
-    })();
+    }
+    initPrensaCarousel('mediaHope', 'Ir a la mención');
+    initPrensaCarousel('blogCarousel', 'Ir al artículo');
 
   </script>
 </body>

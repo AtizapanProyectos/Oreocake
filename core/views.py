@@ -915,6 +915,7 @@ def inicio(request):
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'articulos_prensa': articulos,
+        'menciones_medios': MencionMedios.objects.filter(publicado=True, fecha_publicacion__lte=timezone.localdate()),
     }
     
     # ¡AQUÍ ESTÁ LA MAGIA! Pasamos el 'context' a la plantilla
@@ -4832,6 +4833,11 @@ def obtener_contactos_chat(request):
 def detalle_prensa(request, slug):
     articulo = get_object_or_404(ArticuloPrensa, slug=slug, publicado=True)
     return render(request, 'detalle_prensa.html', {'articulo': articulo}) 
+
+
+def detalle_mencion_medios(request, slug):
+    mencion = get_object_or_404(MencionMedios, slug=slug, publicado=True, fecha_publicacion__lte=timezone.localdate())
+    return render(request, 'detalle_prensa.html', {'articulo': mencion, 'es_mencion_medios': True})
 
 
 def procesar_registro_taller(request):
