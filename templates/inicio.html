@@ -1441,10 +1441,10 @@
     .media-hope-meta time { color: #61556d; font-size: .73rem; }
     .media-hope-copy h3 { color: #24183d; font-size: clamp(.99rem, 1.65vw, 1.32rem); line-height: 1.23; margin: 0 0 6px; }
     .media-hope-summary {
-      color: #433951; font-size: .89rem; line-height: 1.45; margin: 0 0 10px;
+      color: #433951; font-size: .89rem; line-height: 1.45; margin: 0;
       display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
     }
-    .media-hope-copy a { color: var(--medios-tinta); font-size: .86rem; font-weight: 800; margin-top: auto; text-underline-offset: 4px; }
+    .media-hope-copy a { color: var(--medios-tinta); font-size: .86rem; font-weight: 800; margin: 0 0 10px; text-underline-offset: 4px; }
     .media-hope-image { min-height: 142px; border-radius: 14px; overflow: hidden; background: var(--medios-fondo); position: relative; }
     .media-hope-brand {
       position: absolute; inset: 0; display: grid; place-items: center; padding: 14px;
@@ -2112,8 +2112,8 @@
             <div class="media-hope-copy">
               <p class="media-hope-meta"><span class="media-hope-source">{{ mencion.medio }}</span> <time datetime="{{ mencion.fecha_publicacion|date:'Y-m-d' }}">{{ mencion.fecha_publicacion|date:'d M Y' }}</time></p>
               <h3>{{ mencion.titulo }}</h3>
-              <p class="media-hope-summary">{{ mencion.resumen|truncatewords:28 }}</p>
               <a href="{% url 'detalle_mencion_medios' mencion.slug %}" aria-label="Leer la nota: {{ mencion.titulo }}">Leer la nota <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+              <p class="media-hope-summary">{{ mencion.resumen|truncatewords:28 }}</p>
             </div>
             <div class="media-hope-image" aria-hidden="true">
               <div class="media-hope-brand"><img src="{% static 'img/nlogo.png' %}" alt="" loading="lazy"></div>
