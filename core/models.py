@@ -987,7 +987,7 @@ class MencionMedios(models.Model):
     imagen = models.ImageField(upload_to='medios_hope/', blank=True)
     imagen_url_externa = models.URLField(blank=True)
     fecha_publicacion = models.DateField(default=timezone.localdate)
-    publicado = models.BooleanField(default=False)
+    publicado = models.BooleanField(default=True, help_text='Desmarca esta casilla para guardar un borrador.')
 
     class Meta:
         verbose_name = 'mención en medios'

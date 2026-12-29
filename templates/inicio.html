@@ -1398,26 +1398,47 @@
       overflow: hidden;
     }
 
-    .media-hope-section {
-      background: radial-gradient(ellipse at top right, #5a3fa3, transparent 65%), #241843;
+    .media-hope-section { background: #eee8fa; color: #24183d; text-align: left; }
+    .media-hope-wrap { max-width: 1200px; margin: auto; }
+    .media-hope-header {
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 28px;
+      padding: 0 0 24px; border-bottom: 1px solid #bdb0d4; margin-bottom: 26px;
     }
-
-    .media-hope-section .blog-main-title { color: #fff; }
-    .media-hope-section .blog-subtitle-text { color: #eee7ff; }
-    .media-hope-section .blog-card { border: 1px solid #ded2f5; }
-    .media-hope-section .blog-dot { background: #ab96cf; }
-    .media-hope-section .blog-dot.active { background: #fbb8d3; }
-    .media-hope-section .blog-empty-state { color: #eee7ff; }
-    .media-hope-placeholder {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      padding: 60px 26px 24px;
-      text-align: center;
-      overflow-wrap: anywhere;
-      background: linear-gradient(150deg, #f0e8ff, #ffe5ef);
-      color: #432976;
-      font: 800 clamp(1.2rem, 2.5vw, 2rem) var(--font-h);
+    .media-hope-header h2 {
+      color: #24183d; font: 800 clamp(2.3rem, 5vw, 4rem)/1.02 var(--font-h);
+      letter-spacing: -.04em; margin: 0 0 10px;
+    }
+    .media-hope-header p { color: #4c405f; margin: 0; font-size: 1rem; }
+    .media-hope-controls { display: flex; gap: 8px; }
+    .media-hope-controls button {
+      width: 45px; height: 45px; border: 1px solid #513580; border-radius: 50%;
+      background: #513580; color: #fff; cursor: pointer;
+    }
+    .media-hope-controls button:disabled { background: transparent; color: #675a79; border-color: #a59ab6; cursor: default; }
+    .media-hope-track {
+      display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory;
+      padding-bottom: 14px; scrollbar-color: #8f79b4 #e4daf4;
+    }
+    .media-hope-card {
+      flex: 0 0 calc((100% - 18px) / 2); min-width: 0; scroll-snap-align: start;
+      display: grid; grid-template-columns: 1fr minmax(100px, 33%);
+      background: #fff; border-left: 5px solid #6745a3; border-radius: 12px;
+      overflow: hidden; overflow-wrap: anywhere;
+    }
+    .media-hope-copy { display: flex; flex-direction: column; align-items: flex-start; padding: clamp(16px, 2.5vw, 28px); }
+    .media-hope-meta { color: #50317e; font-size: .82rem; font-weight: 750; margin: 0 0 10px; }
+    .media-hope-copy h3 { color: #24183d; font-size: clamp(1.2rem, 2vw, 1.7rem); line-height: 1.15; margin: 0 0 9px; }
+    .media-hope-summary { color: #433951; line-height: 1.5; margin: 0 0 18px; }
+    .media-hope-copy a { color: #472777; font-weight: 800; margin-top: auto; text-underline-offset: 4px; }
+    .media-hope-image { min-height: 165px; background: #ddd0f0; position: relative; }
+    .media-hope-image img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+    .media-hope-image i { display: grid; place-items: center; height: 100%; color: #553585; font-size: 2.2rem; }
+    .media-hope-section :focus-visible { outline: 3px solid #6d3682; outline-offset: 3px; }
+    @media (max-width: 840px) { .media-hope-card { flex-basis: 88%; } }
+    @media (max-width: 480px) {
+      .media-hope-header { align-items: flex-start; flex-direction: column; gap: 16px; }
+      .media-hope-card { flex-basis: 100%; grid-template-columns: 1fr; }
+      .media-hope-image { grid-row: 1; min-height: 135px; }
     }
 
     .blog-header-container {
@@ -2038,52 +2059,45 @@
     </section>
 
 
-    <section id="hope-en-los-medios" class="section blog-section media-hope-section" aria-labelledby="hope-medios-titulo">
-      <div class="blog-header-container">
-        <div class="blog-header-text">
-          <h2 id="hope-medios-titulo" class="section-title blog-main-title">HOPE en los medios</h2>
-          <p class="blog-subtitle-text">Entrevistas, publicaciones y apariciones de Espacio HOPE.</p>
-        </div>
-        {% if menciones_medios|length > 1 %}
-        <div class="blog-nav-controls">
-          <button type="button" class="blog-carousel-btn" id="mediaHopePrev" aria-controls="mediaHopeTrack" aria-label="Mención anterior">
-            <i class="fas fa-chevron-left" aria-hidden="true"></i>
-          </button>
-          <button type="button" class="blog-carousel-btn" id="mediaHopeNext" aria-controls="mediaHopeTrack" aria-label="Siguiente mención">
-            <i class="fas fa-chevron-right" aria-hidden="true"></i>
-          </button>
-        </div>
-        {% endif %}
-      </div>
-      <div class="blog-carousel-outer">
-        <div class="blog-carousel-track" id="mediaHopeTrack">
-          {% for mencion in menciones_medios %}
-          <div class="blog-carousel-slide">
-            <a href="{% url 'detalle_mencion_medios' mencion.slug %}" class="blog-card-link">
-              <article class="blog-card">
-                <div class="blog-card-img-wrap">
-                  {% with imagen=mencion.get_imagen %}
-                    {% if imagen %}<img src="{{ imagen }}" alt="" loading="lazy">
-                    {% else %}<div class="media-hope-placeholder" aria-hidden="true">{{ mencion.medio }}</div>{% endif %}
-                  {% endwith %}
-                  <span class="blog-card-category-badge">{{ mencion.medio }}</span>
-                </div>
-                <div class="blog-card-body">
-                  <h3 class="blog-card-title">{{ mencion.titulo }}</h3>
-                  <p class="blog-card-excerpt">{{ mencion.resumen }}</p>
-                  <div class="blog-card-footer">
-                    <span class="blog-card-cta">Leer la nota <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
-                  </div>
-                </div>
-              </article>
-            </a>
+    <section id="hope-en-los-medios" class="section media-hope-section" aria-labelledby="hope-medios-titulo">
+      <div class="media-hope-wrap">
+        <header class="media-hope-header">
+          <div>
+            <h2 id="hope-medios-titulo">HOPE en los medios</h2>
+            <p>Entrevistas y publicaciones sobre Espacio HOPE.</p>
           </div>
+          {% if menciones_medios|length > 1 %}
+          <div class="media-hope-controls">
+            <button type="button" id="mediaHopePrev" aria-controls="mediaHopeTrack" aria-label="Mención anterior">
+              <i class="fas fa-arrow-left" aria-hidden="true"></i>
+            </button>
+            <button type="button" id="mediaHopeNext" aria-controls="mediaHopeTrack" aria-label="Siguiente mención">
+              <i class="fas fa-arrow-right" aria-hidden="true"></i>
+            </button>
+          </div>
+          {% endif %}
+        </header>
+        <div class="media-hope-track" id="mediaHopeTrack">
+          {% for mencion in menciones_medios %}
+          <article class="media-hope-card" data-carousel-slide>
+            <div class="media-hope-copy">
+              <p class="media-hope-meta">{{ mencion.medio }} · <time datetime="{{ mencion.fecha_publicacion|date:'Y-m-d' }}">{{ mencion.fecha_publicacion|date:'d M Y' }}</time></p>
+              <h3>{{ mencion.titulo }}</h3>
+              <p class="media-hope-summary">{{ mencion.resumen|truncatewords:36 }}</p>
+              <a href="{% url 'detalle_mencion_medios' mencion.slug %}" aria-label="Leer la nota: {{ mencion.titulo }}">Leer la nota <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+            </div>
+            <div class="media-hope-image" aria-hidden="true">
+              {% with imagen=mencion.get_imagen %}
+                {% if imagen %}<img src="{{ imagen }}" alt="" loading="lazy">
+                {% else %}<i class="fas fa-newspaper"></i>{% endif %}
+              {% endwith %}
+            </div>
+          </article>
           {% empty %}
-          <p class="blog-empty-state">Próximamente encontrarás aquí nuestras apariciones en medios.</p>
+          <p>Próximamente encontrarás aquí nuestras apariciones en medios.</p>
           {% endfor %}
         </div>
       </div>
-      {% if menciones_medios|length > 1 %}<div class="blog-carousel-indicators" id="mediaHopeDots"></div>{% endif %}
     </section>
 
     <!-- BLOG -->
@@ -3960,12 +3974,14 @@
 
       if (!track) return;
 
-      const slides = track.querySelectorAll('.blog-carousel-slide');
+      const slides = track.querySelectorAll('.blog-carousel-slide, [data-carousel-slide]');
       if (slides.length === 0) {
         if (prevBtn) prevBtn.style.display = 'none';
         if (nextBtn) nextBtn.style.display = 'none';
         return;
       }
+
+      const slideStep = () => slides[0].getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
 
       // Crear dots indicadores
       if (dotsContainer && slides.length > 1) {
@@ -3976,8 +3992,7 @@
           dot.className = 'blog-dot' + (i === 0 ? ' active' : '');
           dot.setAttribute('aria-label', `${etiqueta} ${i + 1}`);
           dot.addEventListener('click', () => {
-            const slideWidth = slides[0].offsetWidth + 28;
-            track.scrollTo({ left: slideWidth * i, behavior: 'smooth' });
+            track.scrollTo({ left: slideStep() * i, behavior: 'smooth' });
           });
           dotsContainer.appendChild(dot);
         });
@@ -3996,8 +4011,7 @@
 
         // Actualizar dot activo
         if (dotsContainer) {
-          const slideWidth = slides[0].offsetWidth + 28;
-          const activeIndex = Math.round(scrollLeft / slideWidth);
+          const activeIndex = Math.round(scrollLeft / slideStep());
           const dots = dotsContainer.querySelectorAll('.blog-dot');
           dots.forEach((dot, idx) => {
             dot.classList.toggle('active', idx === Math.min(activeIndex, dots.length - 1));
@@ -4006,8 +4020,7 @@
       }
 
       function scrollTrack(direction) {
-        const slideWidth = slides[0].offsetWidth + 28;
-        track.scrollBy({ left: direction * slideWidth, behavior: 'smooth' });
+        track.scrollBy({ left: direction * slideStep(), behavior: 'smooth' });
       }
 
       if (prevBtn) {
@@ -4057,7 +4070,7 @@
       });
 
       // Evitar que el clic en el link se active si se estaba arrastrando
-      track.querySelectorAll('.blog-card-link').forEach(a => {
+      track.querySelectorAll('a').forEach(a => {
         a.addEventListener('click', (e) => {
           if (isDragging) {
             e.preventDefault();

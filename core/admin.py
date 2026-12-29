@@ -221,10 +221,22 @@ class ArticuloPrensaAdmin(admin.ModelAdmin):
 
 @admin.register(MencionMedios)
 class MencionMediosAdmin(admin.ModelAdmin):
-    list_display = ('titulo', 'medio', 'fecha_publicacion', 'publicado')
+    list_display = ('titulo', 'medio', 'fecha_publicacion', 'visibilidad')
     list_filter = ('publicado', 'fecha_publicacion')
     search_fields = ('titulo', 'medio')
     prepopulated_fields = {'slug': ('titulo',)}
+    actions = ['publicar_menciones']
+
+    @admin.display(description='En la portada')
+    def visibilidad(self, mencion):
+        if not mencion.publicado:
+            return 'Borrador'
+        return 'Programada' if mencion.fecha_publicacion > timezone.localdate() else 'Visible'
+
+    @admin.action(description='Marcar las menciones seleccionadas como publicadas', permissions=['change'])
+    def publicar_menciones(self, request, queryset):
+        cantidad = queryset.filter(publicado=False).update(publicado=True)
+        self.message_user(request, f'{cantidad} menciones marcadas como publicadas. Se respeta su fecha de publicación.')
 
 
 admin.site.register(RegistroTallerPublico)
