@@ -1965,6 +1965,7 @@
           <div class="card-img"><img src="{% static 'img/pareja.jpg' %}" alt="Terapia de Pareja" loading="lazy"></div>
           <div class="card-body">
             <h3 style="color:var(--c-pink)">Terapia de Pareja</h3>
+            {% if precio_por_persona %}<p><strong>${{ precio_por_persona }} MXN por persona</strong></p>{% endif %}
             <p>Reconstruyan su vínculo, mejoren la comunicación y superen obstáculos juntos en un entorno neutral,
               empático y guiado por expertos en relaciones humanas.</p>
             <button class="btn-inscribete" style="background:var(--c-pink); border:none;"
@@ -1978,11 +1979,19 @@
               alt="Terapia Familiar" loading="lazy"></div>
           <div class="card-body">
             <h3 style="color:var(--c-teal)">Terapia Familiar</h3>
+            {% if precio_por_persona %}<p><strong>${{ precio_por_persona }} MXN por persona</strong></p>{% endif %}
             <p>Fortalece los lazos familiares y mejora la comunicación entre todos sus integrantes. Un espacio guiado
               para resolver conflictos, sanar heridas y construir una dinámica familiar más sana y unida.</p>
             <button class="btn-inscribete" style="background:var(--c-teal); border:none;"
               onclick="abrirRegistroDirecto('familiar', 'terapia_familiar')">Agendar Sesión <i
                 class="fas fa-arrow-right"></i></button>
+          </div>
+        </div>
+        <div class="card" style="grid-column:1 / -1;">
+          <div class="card-body">
+            <h3 style="color:var(--c-purple)">Sesión grupal HOPE</h3>
+            <p><strong>${{ precio_sesion_grupal }} MXN por persona.</strong> Sesiones de grupo guiadas por un profesional. Consulta las fechas y confirma tu inscripción con el equipo de HOPE.</p>
+            <a class="btn-inscribete" href="https://wa.me/5215611992220?text=Hola%2C%20quisiera%20informaci%C3%B3n%20sobre%20las%20sesiones%20grupales%20de%20HOPE." target="_blank" rel="noopener">Consultar fechas</a>
           </div>
         </div>
       </div>
@@ -2189,7 +2198,7 @@
       {% endif %}
     </section>
 
-    {% include 'snippets/preguntas_frecuentes.html' with convenio_faq='hope' only %}
+    {% include 'snippets/preguntas_frecuentes.html' with convenio_faq='hope' tarifas_individuales=tarifas_individuales precio_por_persona=precio_por_persona precio_sesion_grupal=precio_sesion_grupal only %}
 
     <!-- FOOTER -->
     <footer class="footer">

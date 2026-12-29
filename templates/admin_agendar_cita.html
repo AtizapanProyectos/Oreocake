@@ -466,7 +466,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function fetchPrecio() {
-        const params = new URLSearchParams({ tipo_sesion: tipoSesion });
+        const params = new URLSearchParams({ tipo_sesion: tipoSesion, modalidad });
         if (tipoSesion === 'familiar') {
             params.set('integrantes_familia', integrantesFamilia);
         }
@@ -523,6 +523,7 @@ document.addEventListener('DOMContentLoaded', function () {
         btn.addEventListener('change', () => {
             precargarModalidad = false;
             aplicarModalidad(btn.dataset.modalidad);
+            fetchPrecio();
             fetchDisponibilidad();
         });
     });

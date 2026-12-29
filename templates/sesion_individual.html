@@ -782,7 +782,7 @@
                 <div class="icon-wrap"><i class="fas fa-tag"></i></div>
                 <div>
                     <div class="label">Costo accesible</div>
-                    <div class="value">$100.00 MXN</div>
+                    <div class="value">{% if tarifas_individuales %}{% for modalidad, tarifa in tarifas_individuales.items %}<div>${{ tarifa.sesion }} MXN · {{ modalidad }}</div>{% endfor %}{% else %}$100.00 MXN{% endif %}</div>
                 </div>
             </div>
         </div>

@@ -73,6 +73,9 @@ from django.conf import settings
 from .models import *
 from . import puente
 from .cuestionario_data import CUESTIONARIO_CLINICO, CUESTIONARIO_HOPE
+from .tarifas_hope import (
+    PRECIO_POR_PERSONA, PRECIO_SESION_GRUPAL, VIGENCIA_TARIFAS, precio_por_persona_vigente, tarifas_individuales_vigentes,
+)
 from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
 from django.utils import timezone
@@ -307,7 +310,7 @@ INCREMENTO_POR_INTEGRANTE_FAMILIAR = 100  # MXN por integrante adicional
 MIN_INTEGRANTES_FAMILIAR = 2  # una terapia familiar implica mínimo 2 personas
 
 
-def calcular_precio_sesion(tipo_sesion, integrantes_familia=None):
+def calcular_precio_sesion(tipo_sesion, integrantes_familia=None, *, convenio=None, modalidad='En línea'):
     """
     Calcula subtotal, comisión y total para cualquier tipo de sesión.
     Es la ÚNICA función que debe usarse para mostrar o cobrar un precio,
@@ -329,7 +332,15 @@ def calcular_precio_sesion(tipo_sesion, integrantes_familia=None):
     else:
         subtotal = base
 
-    comision = round(subtotal * COMISION_PORCENTAJE_SESION[tipo_sesion], 2)
+    tarifas_hope = tarifas_individuales_vigentes() if convenio == 'hope' else {}
+    if tarifas_hope and modalidad in tarifas_hope:
+        if tipo_sesion == 'individual':
+            subtotal = tarifas_hope[modalidad]['sesion']
+        else:
+            subtotal = PRECIO_POR_PERSONA * (integrantes_normalizados or 2)
+        comision = 0
+    else:
+        comision = round(subtotal * COMISION_PORCENTAJE_SESION[tipo_sesion], 2)
     total = round(subtotal + comision, 2)
 
     return {
@@ -915,6 +926,9 @@ def inicio(request):
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'articulos_prensa': articulos,
+        'tarifas_individuales': tarifas_individuales_vigentes(),
+        'precio_por_persona': precio_por_persona_vigente(),
+        'precio_sesion_grupal': PRECIO_SESION_GRUPAL,
         'menciones_medios': MencionMedios.objects.filter(publicado=True, fecha_publicacion__lte=timezone.localdate()),
     }
     
@@ -1551,6 +1565,9 @@ def panel_generico(request):
         'talleres_padres': talleres_futuros.filter(tipo='padres'),
         'talleres_pareja': talleres_futuros.filter(tipo='pareja'),
         'talleres_grupales': talleres_futuros.filter(tipo='grupal'),
+        'sesiones_grupales_hope': talleres_futuros.filter(tipo=Taller.TIPO_SESION_GRUPAL_HOPE, fecha__gte=VIGENCIA_TARIFAS)
+            .filter(Q(fecha__gt=hoy) | Q(hora__gt=now_local.time())),
+        'precio_sesion_grupal': PRECIO_SESION_GRUPAL,
         'talleres_autoestima': talleres_futuros.filter(tipo='autoestima'),
         'mis_inscripciones_ids': list(mis_inscripciones_ids),
         'mis_talleres': mis_talleres,
@@ -1561,6 +1578,8 @@ def panel_generico(request):
         # 3/11/2026 — flag gradual del método "sube tu comprobante de transferencia"
         # (solo HOPE; TECTUM In-House no paga y Beneficios usa su propio template)
         'transferencia_habilitada': (not es_beneficios and not es_usuario_tectum and ConfigTransferencia.esta_habilitado_para(request.user)),
+        'tarifas_individuales': tarifas_individuales_vigentes() if not (es_beneficios or es_usuario_tectum) else {},
+        'precio_por_persona': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
         # 🔥 NUEVO: se manda al frontend para que el resumen de costos en
         # tiempo real (JS) use exactamente los mismos números que el backend.
         'precios_config_json': json.dumps({
@@ -1568,6 +1587,8 @@ def panel_generico(request):
             'comision_pct': {'individual': 0, 'pareja': 0, 'familiar': 0} if es_usuario_tectum else COMISION_PORCENTAJE_SESION,
             'incremento_integrante_familiar': 0 if es_usuario_tectum else INCREMENTO_POR_INTEGRANTE_FAMILIAR,
             'min_integrantes_familiar': MIN_INTEGRANTES_FAMILIAR,
+            'individual_hope': tarifas_individuales_vigentes() if not (es_beneficios or es_usuario_tectum) else {},
+            'persona_hope': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
         }),
     })
     # Los tres paneles incluyen la invitación para donar después de agendar.
@@ -1580,6 +1601,8 @@ def inscribir_taller_ajax(request):
         taller_id = request.POST.get('taller_id')
         try:
             taller = Taller.objects.get(id=taller_id)
+            if taller.tipo == Taller.TIPO_SESION_GRUPAL_HOPE:
+                return JsonResponse({'status': 'error', 'message': 'El equipo confirma la inscripción a la sesión grupal después de verificar el pago.'}, status=409)
             if taller.cupos_disponibles > 0:
                 InscripcionTaller.objects.get_or_create(paciente=request.user, taller=taller)
                 
@@ -1801,7 +1824,8 @@ def obtener_disponibilidad_por_tipo_ajax(request):
 
 def calcular_precio_sesion_ajax(request):
     """🔥 NUEVO: fuente de verdad del precio para el resumen en tiempo real del frontend."""
-    es_tectum = _convenio_cita(request) == 'inhouse'
+    convenio = _convenio_cita(request)
+    es_tectum = convenio == 'inhouse'
 
     tipo_sesion = request.GET.get('tipo_sesion', 'individual')
     integrantes_familia = request.GET.get('integrantes_familia')
@@ -1818,7 +1842,10 @@ def calcular_precio_sesion_ajax(request):
             'mensaje_convenio': 'Sesión cubierta al 100% por tu convenio TECTUM In-House'
         })
 
-    resultado = calcular_precio_sesion(tipo_sesion, integrantes_familia)
+    modalidad = request.GET.get('modalidad', 'En línea')
+    if modalidad not in MODALIDADES_CITA_VALIDAS:
+        return JsonResponse({'status': 'error', 'message': 'Selecciona una modalidad válida.'}, status=400)
+    resultado = calcular_precio_sesion(tipo_sesion, integrantes_familia, convenio=convenio, modalidad=modalidad)
     return JsonResponse({'status': 'success', **resultado})
 
 
@@ -1892,7 +1919,8 @@ def _guardar_cita_paciente(request, reservar_pago=False, paciente_recepcion=None
         if convenio != 'hope' and (modalidad_str != 'En línea' or (es_tectum_cita and tipo_sesion_str != 'individual')):
             return JsonResponse({'status': 'error', 'message': 'Selecciona un servicio disponible en tu convenio.'}, status=400)
 
-        precio_info = calcular_precio_sesion(tipo_sesion_str, request.POST.get('integrantes_familia'))
+        precio_info = calcular_precio_sesion(tipo_sesion_str, request.POST.get('integrantes_familia'),
+                                            convenio=convenio, modalidad=modalidad_str)
         integrantes_familia = precio_info['integrantes_familia']
         if integrantes_familia is not None and integrantes_familia > 6:
             return JsonResponse({'status': 'error', 'message': 'Selecciona de 2 a 6 integrantes.'}, status=400)
@@ -2184,7 +2212,7 @@ def crear_orden_cita_paypal(request):
             if (pago.orden or '').startswith(PREFIJO_PAYPAL_MANUAL):
                 return JsonResponse({'status': 'error', 'message': 'Esta orden se verifica desde recepción.'}, status=409)
             if not pago.orden:
-                pago.orden = crear_orden(pago, permitir_tarjetas=paciente_recepcion is not None)
+                pago.orden = crear_orden(pago, permitir_tarjetas=paciente_recepcion is not None or _convenio_cita(request) == 'hope')
                 pago.save(update_fields=['orden'])
     except ErrorPayPal as error:
         causa = error.__cause__
@@ -4565,6 +4593,7 @@ def sesion_individual(request):
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'es_tectum': es_tectum,
         'es_usuario_tectum': es_tectum,
+        'tarifas_individuales': tarifas_individuales_vigentes() if not es_tectum else {},
     }
 
     if es_tectum:
@@ -4588,6 +4617,7 @@ def sesion_pareja(request):
 
     context = {
         'dias_disponibles_json': dias_json,
+        'precio_por_persona': precio_por_persona_vigente() if _convenio_cita(request) == 'hope' else None,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
@@ -4611,6 +4641,7 @@ def sesion_familia(request):
 
     context = {
         'dias_disponibles_json': dias_json,
+        'precio_por_persona': precio_por_persona_vigente() if _convenio_cita(request) == 'hope' else None,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
@@ -4886,6 +4917,8 @@ def procesar_registro_taller(request):
 def panel_admin_agendar_cita(request):
     """Pantalla para que el admin busque un paciente y le agende la cita."""
     return render(request, 'admin_agendar_cita.html', {
+        'tarifas_individuales': tarifas_individuales_vigentes(),
+        'precio_por_persona': precio_por_persona_vigente(),
         'precios_config_json': json.dumps({
             'base': PRECIO_BASE_SESION,
             'comision_pct': COMISION_PORCENTAJE_SESION,
@@ -12460,6 +12493,8 @@ def recepcion_agendar_cita(request):
         pago.nombre_paciente = _recepcion_nombre_paciente(pago.cita)
     contexto = {
         # Mismo contrato de precios que el agendador admin (para el resumen referencial)
+        'tarifas_individuales': tarifas_individuales_vigentes(),
+        'precio_por_persona': precio_por_persona_vigente(),
         'precios_config_json': json.dumps({
             'base': PRECIO_BASE_SESION,
             'comision_pct': COMISION_PORCENTAJE_SESION,
@@ -12469,6 +12504,7 @@ def recepcion_agendar_cita(request):
         # 🪑 Marca de recepción: preset de modalidad y botón de regreso
         'paypal_disponible': 'PAYPAL_CLIENT_ID' not in paypal_invalidas,
         'paypal_manual': bool(paypal_invalidas) and 'PAYPAL_CLIENT_ID' not in paypal_invalidas,
+        'paypal_variables_invalidas': paypal_invalidas,
         'paypal_pendientes': pendientes_paypal,
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'origen_recepcion': True,

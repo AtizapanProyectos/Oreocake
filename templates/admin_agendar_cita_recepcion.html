@@ -432,7 +432,9 @@
                 <button type="button" id="hpa-donacion-reintentar" class="hpa-mini" hidden>Reintentar consulta del saldo</button>
               </div>
               {% if not paypal_disponible %}
-                <p class="hpa-pago-aviso" id="hpa-paypal-no-disponible">PayPal está pendiente de habilitación. Puedes continuar por transferencia. Revisa en Railway <strong>PAYPAL_CLIENT_ID</strong>.</p>
+                <p class="hpa-pago-aviso" id="hpa-paypal-no-disponible">PayPal está pendiente de habilitación. Puedes continuar por transferencia. Revisa en Railway <strong>{{ paypal_variables_invalidas|join:', ' }}</strong>.</p>
+              {% elif paypal_manual %}
+                <p class="hpa-pago-aviso">La verificación automática de PayPal necesita revisar <strong>{{ paypal_variables_invalidas|join:', ' }}</strong> en Railway. En recepción puedes usar la conciliación manual.</p>
               {% endif %}
               <div id="hpa-detalle-transferencia" class="hpa-oculto" style="margin-top:12px; padding:14px; border-radius:18px; background:rgba(255,255,255,.94); color:var(--ink);">
                 <p style="margin:0 0 8px; font-weight:800; font-size:13px; color:var(--purple);">Recibimos el pago en:</p>
@@ -682,6 +684,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (btn.dataset.modalidad === modalidad) return;
             modalidad = btn.dataset.modalidad;
             aplicarModoUI();
+            fetchPrecio();
 
             // La disponibilidad depende de la modalidad (solo psicólogos
             // Presencial/Mixto ofertan slots presenciales): refetch.
@@ -987,7 +990,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const consulta = ++consultaPrecio;
         precioActual = null;
         actualizarResumen();
-        const params = new URLSearchParams({ tipo_sesion: tipoSesion });
+        const params = new URLSearchParams({ tipo_sesion: tipoSesion, modalidad });
         if (tipoSesion === 'familiar') {
             params.set('integrantes_familia', integrantesFamilia);
         }

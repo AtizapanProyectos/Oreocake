@@ -6,7 +6,7 @@
 {% block content %}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
 <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/themes/airbnb.css">
-{% include 'includes/paypal_sdk_citas.html' %}
+{% include 'includes/paypal_sdk_citas.html' with paypal_tarjetas=True %}
 {{ dias_disponibles_json|json_script:"dias-data" }}
 {% csrf_token %}
 
@@ -912,7 +912,11 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-user"></i>
                     </div>
                     <h3 class="serv-title">Terapia Individual</h3>
+                    {% if tarifas_individuales %}
+                    <p class="serv-price">{% for modalidad, tarifa in tarifas_individuales.items %}<span class="serv-curr">{{ modalidad }}</span> ${{ tarifa.sesion }} <span class="serv-curr">MXN</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+                    {% else %}
                     <p class="serv-price">$100 <span class="serv-curr">MXN</span></p>
+                    {% endif %}
                     <p class="serv-desc">Espacio confidencial enfocado en tu crecimiento personal, gestión emocional y bienestar integral.</p>
                     <button type="button" class="serv-btn serv-btn-indiv">
                         <span>Agendar Individual</span> <i class="fas fa-arrow-right"></i>
@@ -928,7 +932,7 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-heart"></i>
                     </div>
                     <h3 class="serv-title">Terapia de Pareja</h3>
-                    <p class="serv-price">$200 <span class="serv-curr">MXN</span></p>
+                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona</span>{% else %}$200 <span class="serv-curr">MXN</span>{% endif %}</p>
                     <p class="serv-desc">Mejoren la comunicación, resuelvan acuerdos y fortalezcan el vínculo afectivo de su relación.</p>
                     <button type="button" class="serv-btn serv-btn-pareja">
                         <span>Agendar en Pareja</span> <i class="fas fa-arrow-right"></i>
@@ -944,7 +948,7 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-people-roof"></i>
                     </div>
                     <h3 class="serv-title">Terapia Familiar</h3>
-                    <p class="serv-price">Desde $200 <span class="serv-curr">MXN</span></p>
+                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona</span>{% else %}Desde $200 <span class="serv-curr">MXN</span>{% endif %}</p>
                     <p class="serv-desc">Acompañamiento sistémico para armonizar la convivencia, crianza y dinámicas del hogar.</p>
                     <button type="button" class="serv-btn serv-btn-familiar">
                         <span>Agendar Familiar</span> <i class="fas fa-arrow-right"></i>
@@ -963,7 +967,7 @@ function mostrarErrorCita(mensaje, opts) {
                     <button type="button" onclick="cambiarIntegrantesFamilia(1)" style="width: 40px; height: 40px; border-radius: 50%; border: none; background: var(--c-orange); color: white; font-size: 20px; font-weight: 800; cursor: pointer; transition: 0.2s;">+</button>
                 </div>
                 <p style="font-size: 12px; color: var(--text-muted); text-align: center; margin: 10px 0 0 0;">
-                    Precio base + $100 MXN por cada integrante adicional (mínimo 2).
+                    {% if precio_por_persona %}${{ precio_por_persona }} MXN por integrante (mínimo 2).{% else %}Precio base + $100 MXN por cada integrante adicional (mínimo 2).{% endif %}
                 </p>
             </div>
         </div>
@@ -1293,6 +1297,31 @@ function mostrarErrorCita(mensaje, opts) {
                 </div>
                 {% empty %}
                 <p style="color: var(--text-muted); font-style: italic;">Pronto abriremos nuevas fechas de pareja.</p>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="chic-card" style="margin-bottom: 40px;">
+            <h2 style="font-family: var(--font-headings); font-size: 2.5rem; margin-bottom: 10px; color: var(--c-teal);">Sesiones grupales HOPE</h2>
+            <p>${{ precio_sesion_grupal }} MXN por persona. El equipo confirma tu inscripción después de verificar el pago por transferencia.</p>
+            <div class="grid-programas">
+                {% for sesion in sesiones_grupales_hope %}
+                <div class="programa-box">
+                    <div>
+                        <h3>{{ sesion.nombre }}</h3>
+                        <p>{{ sesion.descripcion|truncatechars:120 }}</p>
+                        <p>{{ sesion.fecha|date:"d/m/Y" }} · {{ sesion.hora|time:"H:i" }} CDMX · {{ sesion.cupos_disponibles }} lugares</p>
+                    </div>
+                    {% if sesion.id in mis_inscripciones_ids %}
+                    <button class="btn-inscribir btn-inscrito" disabled>Inscripción confirmada</button>
+                    {% elif sesion.cupos_disponibles == 0 %}
+                    <button class="btn-inscribir" disabled>Cupo lleno</button>
+                    {% else %}
+                    <a class="btn-inscribir" href="https://wa.me/5215611992220?text={% filter urlencode %}Hola, quiero inscribirme a {{ sesion.nombre }} ({{ sesion.fecha|date:'d/m/Y' }} a las {{ sesion.hora|time:'H:i' }}). ¿Cómo pago por transferencia?{% endfilter %}" target="_blank" rel="noopener">Solicitar inscripción</a>
+                    {% endif %}
+                </div>
+                {% empty %}
+                <p><a href="https://wa.me/5215611992220?text=Hola%2C%20quisiera%20conocer%20las%20pr%C3%B3ximas%20fechas%20de%20sesiones%20grupales%20de%20HOPE." target="_blank" rel="noopener">Consultar próximas fechas</a></p>
                 {% endfor %}
             </div>
         </div>
@@ -1898,6 +1927,13 @@ function aplicarLimiteReagendar() {
 }
 
 function calcularPrecioFrontend(tipo, integrantes) {
+    const tarifa = tipo === 'individual' && PRECIOS_CONFIG.individual_hope?.[window.modalidadSeleccionada || 'En línea'];
+    if (tarifa) return { subtotal: tarifa.sesion, comision: 0, total: tarifa.sesion };
+    if (PRECIOS_CONFIG.persona_hope && (tipo === 'pareja' || tipo === 'familiar')) {
+        const personas = tipo === 'pareja' ? 2 : Math.max(Number(integrantes) || 2, 2);
+        const total = PRECIOS_CONFIG.persona_hope * personas;
+        return { subtotal: total, comision: 0, total };
+    }
     const base = PRECIOS_CONFIG.base[tipo] ?? PRECIOS_CONFIG.base.individual;
     const pct = PRECIOS_CONFIG.comision_pct[tipo] ?? PRECIOS_CONFIG.comision_pct.individual;
     let subtotal = base;
@@ -1920,7 +1956,7 @@ function actualizarResumenPrecio() {
         document.getElementById('desglose-precio').innerHTML = `<span style="color: #0284c7; font-weight: 800; background: #e0f2fe; padding: 4px 12px; border-radius: 8px; display: inline-block;"><i class="fas fa-shield-alt"></i> 100% Cubierto por Convenio TECTUM</span>`;
     } else {
         document.getElementById('precio-dinamico').innerHTML = `$${total.toFixed(2)} <span style="font-size: 16px;">MXN</span>`;
-        document.getElementById('desglose-precio').innerHTML = `+ <span style="color: var(--c-orange); font-weight: 600;">$${comision.toFixed(2)} de comisión</span>`;
+        document.getElementById('desglose-precio').innerHTML = comision ? `+ <span style="color: var(--c-orange); font-weight: 600;">$${comision.toFixed(2)} de comisión</span>` : 'Precio final';
     }
 
     const esPresencial = window.modalidadSeleccionada === 'Presencial';
@@ -2266,6 +2302,10 @@ function prepararWhatsAppTransferencia(el) {
     partes.push('Hola, quiero pagar por transferencia mi sesión en Espacio HOPE.');
     partes.push('Servicio: ' + (SERVICIOS[window.tipoServicioAgendado] || SERVICIOS.individual) + '.');
     partes.push('Modalidad: ' + (window.modalidadSeleccionada || 'En línea') + '.');
+    if (PRECIOS_CONFIG.persona_hope) {
+        const precio = calcularPrecioFrontend(window.tipoServicioAgendado || 'individual', window.integrantesFamilia);
+        partes.push('Importe por transferencia: $' + precio.total + ' MXN.');
+    }
 
     if (window.fechaSeleccionada && window.horaSeleccionada) {
         const p = window.fechaSeleccionada.split('-');

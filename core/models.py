@@ -529,10 +529,12 @@ class DiaFestivo(models.Model):
 # 6. TALLERES Y GRUPOS
 # ==========================================
 class Taller(models.Model):
+    TIPO_SESION_GRUPAL_HOPE = 'sesion_grupal_hope'
     TIPO_CHOICES = [
         ('padres', 'Taller para Padres de Familia'),
         ('pareja', 'Taller para Parejas'),
         ('grupal', 'Taller Grupal'),
+        (TIPO_SESION_GRUPAL_HOPE, 'Sesión grupal HOPE'),
         ('autoestima', 'Taller de Autoestima'),
         ('profesional', 'Eco-visión'),
     ]
