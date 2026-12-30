@@ -406,7 +406,7 @@
                 <p class="hpa-pago-aviso">Registra el pago recibido en caja o terminal.</p>
                 <div class="hpa-pago-opciones">
                   <button type="button" class="hpa-btn sec" data-pago-presencial="efectivo" disabled>Pago con efectivo</button>
-                  <button type="button" class="hpa-btn sec" data-pago-presencial="clip_presencial" disabled>Pago con Clip (presencial)</button>
+                  <button type="button" class="hpa-btn sec" data-pago-presencial="clip_presencial" disabled>Registrar pago en terminal Clip</button>
                 </div>
               </div>
               <div class="hpa-pago-opciones">
@@ -433,8 +433,6 @@
               </div>
               {% if not paypal_disponible %}
                 <p class="hpa-pago-aviso" id="hpa-paypal-no-disponible">PayPal está pendiente de habilitación. Puedes continuar por transferencia. Revisa en Railway <strong>{{ paypal_variables_invalidas|join:', ' }}</strong>.</p>
-              {% elif paypal_manual %}
-                <p class="hpa-pago-aviso">La verificación automática de PayPal necesita revisar <strong>{{ paypal_variables_invalidas|join:', ' }}</strong> en Railway. En recepción puedes usar la conciliación manual.</p>
               {% endif %}
               <div id="hpa-detalle-transferencia" class="hpa-oculto" style="margin-top:12px; padding:14px; border-radius:18px; background:rgba(255,255,255,.94); color:var(--ink);">
                 <p style="margin:0 0 8px; font-weight:800; font-size:13px; color:var(--purple);">Recibimos el pago en:</p>
@@ -448,9 +446,6 @@
                 <p style="margin:8px 0 0; font-size:11.5px; color:var(--muted);">JPG, PNG, WebP o PDF · hasta 8 MB. Al confirmar, la cita queda agendada y el comprobante archivado para revisión.</p>
               </div>
               <div id="hpa-detalle-paypal" class="hpa-oculto" style="margin-top:12px;">
-                {% if paypal_manual %}
-                  <p class="hpa-pago-aviso">Después del checkout, recepción verificará el cargo en PayPal antes de confirmar la cita.</p>
-                {% endif %}
                 <p id="hpa-paypal-estado" role="status"></p>
                 <div id="hpa-paypal-buttons" class="hpa-oculto"></div>
               </div>
@@ -538,7 +533,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const mensajeVerificacion = document.getElementById('hpa-paypal-verificacion-msg');
     const botonVerificar = document.getElementById('hpa-paypal-verificar');
     const datosBloqueables = document.querySelectorAll('#hpa-modos, #hpa-form .hpa-col:not(.hpa-aside), #hpa-card-animo');
-    const paypalManual = {{ paypal_manual|yesno:"true,false" }};
     const claveVerificacion = 'hope.recepcion.paypal';
     let animo = '';
     let precioActual = null;
@@ -1113,9 +1107,6 @@ document.addEventListener('DOMContentLoaded', function () {
         pagosPresenciales.classList.toggle('hpa-oculto', !visible);
         botonesPresenciales.forEach(boton => {
             boton.disabled = !visible || !citaLista() || guardandoCita || paypalOcupado || Boolean(ordenPendiente);
-            if (boton.dataset.pagoPresencial === 'clip_presencial') {
-                boton.textContent = modalidad === 'Presencial' ? 'Pago con Clip (presencial)' : 'Pago con tarjeta (Clip)';
-            }
         });
     }
 
@@ -1272,47 +1263,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 msgBox.classList.remove('activo', 'error');
                 return actions.resolve();
             },
-            createOrder: async function (data, actions) {
+            createOrder: async function () {
                 if (!citaLista() || metodoPago !== 'paypal' || !precioActual || ordenPendiente) {
                     throw new Error('Selecciona un horario y estado de ánimo antes de pagar.');
                 }
                 const paciente = pacienteId;
                 bloquearDatosPayPal(true);
                 const datosCita = armarDatosComunes(new FormData());
-                if (paypalManual) {
-                    const monto = precioActual.toFixed(2);
-                    const id = await actions.order.create({
-                        purchase_units: [{amount: {currency_code: 'MXN', value: monto}}]
-                    });
-                    datosCita.set('orden', id);
-                    const reserva = await enviarPayPal("{% url 'recepcion_reservar_paypal_manual' %}", datosCita);
-                    if (reserva.status !== 'success') throw new Error(reserva.message);
-                    orden = { id: reserva.referencia, paciente: paciente };
-                    if (reserva.monto !== monto) {
-                        await enviarPayPal("{% url 'cancelar_reserva_paypal' %}", datosOrden(orden));
-                        fetchPrecio();
-                        throw new Error('El importe cambió. Revisa el total antes de pagar.');
-                    }
-                    return id;
-                }
                 const datos = await enviarPayPal("{% url 'crear_orden_cita_paypal' %}", datosCita);
                 if (datos.status !== 'success') throw new Error(datos.message || 'No se pudo reservar el horario.');
                 orden = { id: datos.orden, paciente: paciente };
                 return orden.id;
             },
             onApprove: async function (data, actions) {
-                if (paypalManual) {
-                    const preparada = await enviarPayPal("{% url 'recepcion_preparar_paypal_manual' %}", datosOrden(orden));
-                    if (preparada.status !== 'success') throw new Error(preparada.message);
-                    try {
-                        await actions.order.capture();
-                    } finally {
-                        // La respuesta del navegador no registra ni confirma el pago en HOPE.
-                        window.history.replaceState(null, '', '#pagos-paypal-pendientes');
-                        window.location.reload();
-                    }
-                    return;
-                }
                 return verificarPago({ id: data.orderID, paciente: orden.paciente }, actions, true);
             },
             onCancel: async function () {

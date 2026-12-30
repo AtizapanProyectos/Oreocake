@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% load static %}
+{% load static hope_assets %}
 
 {% block title %}Taller: Mejorando la Relación con mi Hijo Adolescente | Espacio HOPE{% endblock %}
 
@@ -714,15 +714,15 @@
 
             <div class="form-group">
                 <label for="reg_nombre">Nombre completo</label>
-                <input type="text" id="reg_nombre" placeholder="Ej. Juan Pérez" required>
+                <input type="text" id="reg_nombre" maxlength="100" placeholder="Ej. Juan Pérez" required>
             </div>
             <div class="form-group">
                 <label for="reg_telefono">Teléfono (WhatsApp)</label>
-                <input type="tel" id="reg_telefono" placeholder="Ej. 55 1234 5678" required>
+                <input type="tel" id="reg_telefono" maxlength="20" placeholder="Ej. 55 1234 5678" required>
             </div>
             <div class="form-group" style="margin-bottom: 0;">
                 <label for="reg_correo">Correo Electrónico</label>
-                <input type="email" id="reg_correo" placeholder="ejemplo@correo.com" required>
+                <input type="email" id="reg_correo" maxlength="120" placeholder="ejemplo@correo.com" required>
             </div>
         </div>
 
@@ -739,7 +739,12 @@
             </p>
         </div>
         <!-- Botones de PayPal -->
-        <div id="paypal-button-container" style="min-height: 55px;"></div>
+        {% csrf_token %}
+        <div id="paypal-button-container" style="min-height: 55px;"
+            data-orden="{% url 'crear_orden_taller_paypal' taller_paypal %}"
+            data-captura="{% url 'capturar_orden_taller_paypal' taller_paypal %}"></div>
+        <p id="taller-paypal-estado" role="status"></p>
+        <button type="button" id="taller-paypal-verificar" hidden>Verificar pago</button>
 
         <!-- Opción de Transferencia -->
         <div class="transfer-box">
@@ -780,26 +785,9 @@
 {% endblock %}
 
 {% block extra_js %}
-<!-- SDK de PayPal (Asegúrate de inyectar la variable de entorno) -->
-<script src="https://www.paypal.com/sdk/js?client-id={{ paypal_client_id }}&currency=MXN"></script>
-
+{% include 'includes/paypal_sdk_citas.html' with paypal_tarjetas=True %}
+<script src="{% versioned_static 'js/taller_paypal.js' %}" defer></script>
 <script>
-    // --- Utilidad para obtener el CSRF Token (Equivalente al middleware de Django) ---
-    function getCookie(name) {
-        let cookieValue = null;
-        if (document.cookie && document.cookie !== '') {
-            const cookies = document.cookie.split(';');
-            for (let i = 0; i < cookies.length; i++) {
-                const cookie = cookies[i].trim();
-                if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                    break;
-                }
-            }
-        }
-        return cookieValue;
-    }
-
     // --- Control de Modales ---
     function abrirRegistroTaller() {
         document.getElementById('modalRegistroTaller').style.display = 'flex';
@@ -838,92 +826,5 @@
         const mensaje = encodeURIComponent(`Hola, adjunto mi comprobante de pago por transferencia para el Taller de Adolescentes.\n\nMis datos de registro son:\n👤 Nombre: ${nombre}\n📱 Teléfono: ${telefono}\n✉️ Correo: ${correo}`);
         window.open(`https://wa.me/5215611992220?text=${mensaje}`, '_blank');
     }
-
-    // --- Procesamiento AJAX hacia la Vista de Django ---
-    function procesarRegistroBackend(orderID) {
-        document.getElementById('loading-registro').style.display = 'flex';
-
-        const nombre = document.getElementById('reg_nombre').value.trim();
-        const telefono = document.getElementById('reg_telefono').value.trim();
-        const correo = document.getElementById('reg_correo').value.trim();
-
-        let formData = new FormData();
-        formData.append('nombre', nombre);
-        formData.append('telefono', telefono);
-        formData.append('correo', correo);
-        formData.append('taller_seleccionado', 'Mejorando la relación con mi hijo adolescente');
-        if (orderID) {
-            formData.append('paypal_order_id', orderID);
-        }
-
-        // Se asume que este es el endpoint definido en tus urls.py
-        fetch("{% url 'procesar_registro_taller' %}", {
-            method: 'POST',
-            headers: {
-                'X-CSRFToken': getCookie('csrftoken')
-            },
-            body: formData
-        })
-            .then(response => response.json())
-            .then(data => {
-                document.getElementById('loading-registro').style.display = 'none';
-                if (data.status === 'success') {
-                    cerrarModalTaller();
-                    document.getElementById('modalExitoTaller').style.display = 'flex';
-                } else {
-                    alert(data.message || 'Hubo un problema al registrar tus datos. Por favor contáctanos.');
-                }
-            })
-            .catch(error => {
-                console.error(error);
-                document.getElementById('loading-registro').style.display = 'none';
-                alert('Error de red al guardar tu registro. Contáctanos por WhatsApp para validarlo manualmente.');
-            });
-    }
-
-    // --- Renderizado de PayPal ---
-    document.addEventListener("DOMContentLoaded", function () {
-        if (window.paypal) {
-            paypal.Buttons({
-                // 1. Validación previa al clic (Equivalente al clean() de un Form)
-                onClick: function (data, actions) {
-                    const nombre = document.getElementById('reg_nombre').value.trim();
-                    const telefono = document.getElementById('reg_telefono').value.trim();
-                    const correo = document.getElementById('reg_correo').value.trim();
-
-                    if (!nombre || !telefono || !correo) {
-                        alert("Por favor, ingresa tu Nombre, Teléfono y Correo Electrónico para apartar tu lugar.");
-                        return actions.reject(); // Detiene el flujo de PayPal
-                    }
-                    return actions.resolve(); // Permite abrir la ventana
-                },
-
-                // 2. Preparar Orden
-                createOrder: function (data, actions) {
-                    return actions.order.create({
-                        purchase_units: [{
-                            amount: {
-                                value: '110.00' // Puedes reemplazar esto con el valor dinámico de Django
-                            },
-                            description: 'Taller: Mejorando la relación con mi hijo adolescente'
-                        }]
-                    });
-                },
-
-                // 3. Éxito de Pago (Equivalente al is_valid() del Formulario)
-                onApprove: function (data, actions) {
-                    return actions.order.capture().then(function (details) {
-                        // El pago ya está en tu cuenta, ahora enviamos los datos al backend
-                        procesarRegistroBackend(details.id);
-                    });
-                },
-
-                onError: function (err) {
-                    console.error("Error PayPal:", err);
-                    alert("Ocurrió un error con el procesador de pagos. Si se realizó el cargo, contáctanos por WhatsApp.");
-                }
-            }).render('#paypal-button-container');
-        }
-    });
 </script>
 {% endblock %}

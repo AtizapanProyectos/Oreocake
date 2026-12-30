@@ -7,6 +7,7 @@ from . import flujo_clinico, centro_operaciones
 from . import codigos_qr
 from . import planes_mensuales
 from . import donaciones, fondo_donaciones
+from . import talleres_paypal
 from .transcripcion_navegador import notas_desde_texto, transcribir_fragmento
 from .transcripcion_audio import transcribir_audio_guardado
 from .reportes import reporte_crecimiento_sesiones_view
@@ -73,6 +74,8 @@ urlpatterns = [
     path('api/paypal/citas/orden/', views.crear_orden_cita_paypal, name='crear_orden_cita_paypal'),
     path('api/paypal/citas/cancelar/', views.cancelar_reserva_paypal, name='cancelar_reserva_paypal'),
     path('api/paypal/citas/captura/', views.capturar_orden_cita_paypal, name='capturar_orden_cita_paypal'),
+    path('api/paypal/talleres/<slug:taller>/orden/', talleres_paypal.crear_orden, name='crear_orden_taller_paypal'),
+    path('api/paypal/talleres/<slug:taller>/captura/', talleres_paypal.capturar_orden, name='capturar_orden_taller_paypal'),
     path('disponibilidad-por-tipo/', views.obtener_disponibilidad_por_tipo_ajax, name='disponibilidad_por_tipo'), # NUEVO: filtra por individual/pareja/familiar
     path('calcular-precio-sesion/', views.calcular_precio_sesion_ajax, name='calcular_precio_sesion'), # NUEVO: precio en tiempo real
     path('panel-doctor/', views.panel_doctor, name='panel_doctor'),
@@ -256,8 +259,6 @@ urlpatterns = [
     path('recep-59/', views.panel_recepcion, name='panel_recepcion'),
     path('recep-59/agregar-paciente/', views.recepcion_agregar_paciente, name='recepcion_agregar_paciente'),
     path('recep-59/agendar/', views.recepcion_agendar_cita, name='recepcion_agendar_cita'),
-    path('recep-59/paypal/reservar/', views.recepcion_reservar_paypal_manual, name='recepcion_reservar_paypal_manual'),
-    path('recep-59/paypal/preparar/', views.recepcion_preparar_paypal_manual, name='recepcion_preparar_paypal_manual'),
     path('recep-59/paypal/<int:pago_id>/conciliar/', views.recepcion_conciliar_paypal_manual, name='recepcion_conciliar_paypal_manual'),
     path('recep-59/agendar/confirmar/', views.admin_guardar_cita_ajax, {'recepcion': True}, name='recepcion_confirmar_cita'),
     path('recep-59/agendar-online/', views.recepcion_agendar_online, name='recepcion_agendar_online'),

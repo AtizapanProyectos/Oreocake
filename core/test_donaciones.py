@@ -3,6 +3,7 @@ import io
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission, User
@@ -13,8 +14,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import Cita, Donacion, UsuarioPerfil
+from .pagos_paypal import ErrorPayPal
 
 
+@override_settings(PAYPAL_CLIENT_ID='prueba', PAYPAL_CLIENT_SECRET='simulado', PAYPAL_MODE='sandbox')
 class DonacionesTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -30,10 +33,23 @@ class DonacionesTests(TestCase):
     def actualizar(self, accion, cliente=None, **datos):
         return (cliente or self.client).post(reverse('donacion_actualizar'), {'folio':self.datos['folio'], 'accion':accion, **datos})
 
-    def completar(self, orden='ORDEN1', captura='CAPTURA1', **datos):
-        self.actualizar('orden', orden=orden)
-        self.actualizar('capturar', orden=orden)
-        return self.actualizar('completar', orden=orden, captura=captura, resultado='COMPLETED', monto='400.00', moneda='MXN', custom_id='HOPE-DON-'+self.datos['folio'], **datos)
+    def ordenar(self, orden='ORDEN1'):
+        with patch('core.pagos_paypal._orden', return_value={'id': orden}):
+            return self.actualizar('orden')
+
+    def completar(self, orden='ORDEN1', captura='CAPTURA1', nombre='', correo='',
+                  monto='400.00', moneda='MXN', custom_id=None, referencia=None, estado='COMPLETED'):
+        self.ordenar(orden)
+        donacion = Donacion.objects.get(folio=self.datos['folio'])
+        detalle = {'id': orden, 'status': estado, 'payer': {'name': {'given_name': nombre}, 'email_address': correo},
+                   'purchase_units': [{
+                       'custom_id': custom_id or f'HOPE-DON-{donacion.folio}',
+                       'reference_id': referencia or f'don-{donacion.pk}',
+                       'payments': {'captures': [{'id': captura, 'status': 'COMPLETED',
+                                                  'amount': {'value': monto, 'currency_code': moneda}}]},
+                   }]}
+        with patch('core.pagos_paypal._orden', return_value=detalle):
+            return self.actualizar('capturar', orden=orden)
 
     def test_crea_pendiente_para_visitante_sin_cita(self):
         respuesta = self.iniciar()
@@ -56,7 +72,7 @@ class DonacionesTests(TestCase):
         self.assertEqual(d.usuario_id, self.usuario.pk)
         self.assertEqual(d.nombre_paypal, 'Otra Persona')
         self.assertEqual(d.correo_paypal, 'pagador@example.test')
-        self.assertEqual(d.confirmacion, 'navegador')
+        self.assertEqual(d.confirmacion, 'servidor')
         self.assertIsNotNone(d.completada)
 
     def test_todos_los_origenes_y_conceptos(self):
@@ -126,20 +142,25 @@ class DonacionesTests(TestCase):
         self.assertEqual(Donacion.objects.get(folio=self.datos['folio']).estado, 'Pendiente')
 
     def test_orden_no_puede_reutilizarse(self):
-        self.iniciar(); self.actualizar('orden', orden='ORDEN1')
+        self.iniciar()
+        self.assertEqual(self.ordenar().status_code, 200)
         self.datos['folio'] = str(uuid4()); self.iniciar()
-        self.assertEqual(self.actualizar('orden', orden='ORDEN1').status_code, 409)
+        self.assertEqual(self.ordenar().status_code, 409)
+        self.assertEqual(self.actualizar('orden', orden='ORDEN1').status_code, 400)
 
     def test_incierto_permanece_pendiente_y_no_se_cancela(self):
-        self.iniciar(); self.actualizar('orden', orden='ORDEN1'); self.actualizar('capturar', orden='ORDEN1')
-        self.assertEqual(self.actualizar('incidencia', incidencia='captura_incierta').status_code, 200)
+        self.iniciar()
+        self.ordenar()
+        with patch('core.pagos_paypal._orden', side_effect=ErrorPayPal()):
+            self.assertEqual(self.actualizar('capturar', orden='ORDEN1').status_code, 502)
         self.assertEqual(self.actualizar('cancelar').status_code, 409)
         self.assertEqual(Donacion.objects.get().estado, 'Pendiente')
         respuesta = self.client.get(reverse('donacion_estado'), {'origen':'donaciones'})
         self.assertTrue(respuesta.json()['pendiente']['captura_iniciada'])
 
     def test_cancelar_no_suma_y_no_permite_completar(self):
-        self.iniciar(); self.actualizar('orden', orden='ORDEN1')
+        self.iniciar()
+        self.ordenar()
         self.assertEqual(self.actualizar('cancelar').status_code, 200)
         self.assertEqual(self.actualizar('cancelar').status_code, 200)
         self.assertEqual(self.actualizar('capturar', orden='ORDEN1').status_code, 409)
@@ -148,11 +169,28 @@ class DonacionesTests(TestCase):
     def test_validacion_de_coherencia_antes_de_completar(self):
         self.iniciar()
         self.assertEqual(self.actualizar('capturar', orden='ORDEN1').status_code, 409)
-        self.actualizar('orden', orden='ORDEN1'); self.actualizar('capturar', orden='ORDEN1')
-        base = {'orden':'ORDEN1','captura':'CAPTURA1','resultado':'COMPLETED','monto':'400','moneda':'MXN','custom_id':'HOPE-DON-'+self.datos['folio']}
-        for campo, valor in [('resultado','PENDING'),('monto','1'),('moneda','USD'),('custom_id','otro'),('orden','OTRA')]:
-            self.assertEqual(self.actualizar('completar', **{**base,campo:valor}).status_code, 409)
+        self.ordenar()
+        self.assertEqual(self.actualizar('completar', orden='ORDEN1', captura='CAPTURA1',
+                                        resultado='COMPLETED').status_code, 400)
+        for campo, valor in [('estado','PENDING'), ('monto','1'), ('moneda','USD'),
+                             ('custom_id','otro'), ('referencia','otra')]:
+            self.assertEqual(self.completar(**{campo: valor}).status_code, 502)
         self.assertEqual(Donacion.objects.get().estado,'Pendiente')
+
+    def test_consulta_captura_historica_sin_solicitar_otro_cobro(self):
+        self.iniciar()
+        Donacion.objects.update(orden_paypal='ORDENANTERIOR', captura_iniciada=True)
+        detalle = {'id': 'ORDENANTERIOR', 'status': 'COMPLETED', 'purchase_units': [{
+            'custom_id': 'HOPE-DON-' + self.datos['folio'], 'payments': {'captures': [{
+                'id': 'CAPTURAHISTORICA', 'status': 'COMPLETED', 'amount': {'value': '400.00', 'currency_code': 'MXN'},
+            }]},
+        }]}
+        with patch('core.pagos_paypal._consultar_orden', return_value=detalle) as consultar, \
+                patch('core.pagos_paypal._orden') as cobrar:
+            self.assertEqual(self.actualizar('capturar', orden='ORDENANTERIOR').status_code, 200)
+        consultar.assert_called_once_with('ORDENANTERIOR')
+        cobrar.assert_not_called()
+        self.assertEqual(Donacion.objects.get().confirmacion, 'servidor')
 
     def test_identidad_incompleta_no_pierde_donacion(self):
         self.iniciar()
@@ -193,7 +231,7 @@ class DonacionesTests(TestCase):
         filtrada = self.client.get(reverse('admin:core_donacion_changelist'), {'origen__exact':'inicio'})
         self.assertEqual(filtrada.context['cantidad_completadas'],0)
         self.assertEqual(filtrada.context['total_completadas'],Decimal('0'))
-        self.assertContains(respuesta,'sin verificación adicional')
+        self.assertContains(respuesta,'si se verificó con PayPal')
 
     def test_csv_filtrado_y_sin_formulas_ni_token_sesion(self):
         self.iniciar(); self.completar(nombre='=SUM(1,2)',correo='prueba@example.test')
@@ -205,7 +243,7 @@ class DonacionesTests(TestCase):
         self.assertEqual(len(filas),2)
         self.assertTrue(filas[1][1].startswith("'="))
         self.assertNotIn('propietario',filas[0])
-        self.assertIn('Informada por el navegador',filas[1][-1])
+        self.assertIn('Verificada con PayPal',filas[1][-1])
 
     def test_admin_solo_lectura_y_exportacion_protegida(self):
         self.iniciar()
@@ -238,4 +276,5 @@ class DonacionesTests(TestCase):
                 self.assertNotIn('actions.order.capture()',html)
                 # Los callbacks compartidos viven en el archivo versionado.
         fuente = (Path(__file__).resolve().parent.parent/'static/js/donaciones_registro.js').read_text(encoding='utf-8')
-        self.assertIn('custom_id:donacion.custom_id',fuente)
+        self.assertIn("actualizar('orden')", fuente)
+        self.assertNotIn('.order.capture(', fuente)

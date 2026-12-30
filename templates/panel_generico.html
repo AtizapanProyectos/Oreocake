@@ -1408,7 +1408,7 @@ function mostrarErrorCita(mensaje, opts) {
                 </label>
             </div>
 
-            <button id="btn-procesar-taller" class="btn-brutal" style="width: 100%; background: var(--c-pink); color: white;">Pagar e Inscribirme</button>
+            <button id="btn-procesar-taller" class="btn-brutal" style="width: 100%; background: var(--c-pink); color: white;">Confirmar inscripción</button>
         </div>
     </div>
 </div>
@@ -2361,7 +2361,7 @@ function prepararWhatsAppTransferencia(el) {
     }
 
     // =========================================================================
-    // LÓGICA DE INSCRIPCIÓN Y PAGO SIMULADO PARA TALLERES
+    // INSCRIPCIÓN A TALLERES
     // =========================================================================
     let tallerSeleccionadoId = null;
 
@@ -2402,6 +2402,10 @@ function prepararWhatsAppTransferencia(el) {
         .then(data => {
             btn.innerHTML = originalText;
             btn.disabled = false;
+            if (data.registro_url) {
+                window.location.assign(data.registro_url);
+                return;
+            }
             
             if(data.status === 'success') { 
                 cerrarPagoTaller();
