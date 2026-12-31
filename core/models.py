@@ -1897,6 +1897,7 @@ class PlanMensual(models.Model):
     monto = models.DecimalField(max_digits=10, decimal_places=2)
     origen = models.CharField(max_length=10, choices=[('paypal', 'PayPal'), ('admin', 'Administración sin cobro')])
     estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.RESERVADO, db_index=True)
+    orden_paypal = models.CharField(max_length=64, unique=True, null=True, blank=True)
     referencia = models.CharField(max_length=64, unique=True, null=True, blank=True)
     vence = models.DateTimeField(db_index=True)
     creado = models.DateTimeField(auto_now_add=True)
@@ -1906,6 +1907,10 @@ class PlanMensual(models.Model):
 
 
 class Donacion(models.Model):
+    class Confirmacion(models.TextChoices):
+        NAVEGADOR = 'navegador', 'Informada por el navegador; sin verificación API'
+        SERVIDOR = 'servidor', 'Verificada con PayPal desde el servidor'
+
     class Estado(models.TextChoices):
         PENDIENTE = 'Pendiente', 'Pendiente'
         COMPLETADA = 'Completada', 'Completada'
@@ -1932,8 +1937,8 @@ class Donacion(models.Model):
     orden_paypal = models.CharField(max_length=64, unique=True, null=True, blank=True)
     captura_paypal = models.CharField(max_length=64, unique=True, null=True, blank=True)
     captura_iniciada = models.BooleanField(default=False)
-    confirmacion = models.CharField(max_length=20, default='navegador', editable=False,
-        choices=[('navegador', 'Informada por el navegador; sin verificación API')])
+    confirmacion = models.CharField(max_length=20, default=Confirmacion.NAVEGADOR, editable=False,
+                                  choices=Confirmacion.choices)
     incidencia = models.CharField(max_length=40, blank=True)
     creada = models.DateTimeField(auto_now_add=True, db_index=True)
     actualizada = models.DateTimeField(auto_now=True)
@@ -1971,6 +1976,26 @@ class PagoCitaPayPal(models.Model):
     captura = models.CharField(max_length=64, unique=True, null=True, blank=True)
     vence = models.DateTimeField(db_index=True)
     captura_iniciada = models.BooleanField(default=False)
+
+
+class PagoTallerPayPal(models.Model):
+    clave = models.UUIDField(default=uuid4, unique=True, editable=False)
+    propietario = models.UUIDField(editable=False)
+    taller = models.CharField(max_length=60)
+    nombre = models.CharField(max_length=100)
+    telefono = models.CharField(max_length=20)
+    correo = models.EmailField(max_length=120)
+    monto = models.DecimalField(max_digits=10, decimal_places=2)
+    orden = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    captura = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    captura_iniciada = models.BooleanField(default=False)
+    vence = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['taller', 'correo'], name='pago_taller_correo_unico'),
+        ]
+
 
 class AnalisisGrabacionClinica(models.Model):
     class Estado(models.TextChoices):

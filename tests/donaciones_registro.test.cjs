@@ -26,13 +26,18 @@ function servidor() {
       cuerpo=datos.donacion;
     }
     if(u.pathname==='/actualizar') {
-      if(p.accion==='completar') {
+      if(p.accion==='capturar' && datos.donacion.estado !== 'Completada') {
+        datos.donacion.captura_iniciada=true;
+        if(datos.capturarFalla) return {ok:false,status:502,json:async()=>({status:'error',message:'PayPal no respondió'})};
+        if(datos.capturas===0) datos.capturas++;
         datos.guardados++;
         if(datos.fallarGuardados>0) { datos.fallarGuardados--; return {ok:false,status:503,json:async()=>({status:'error',message:'Registro temporalmente no disponible'})}; }
-        datos.donacion.estado='Completada'; datos.donacion.captura=p.captura;
+        datos.donacion.estado='Completada'; datos.donacion.captura='CAPTURA123';
       }
-      if(p.accion==='orden') datos.donacion.orden=p.orden;
-      if(p.accion==='capturar') datos.donacion.captura_iniciada=true;
+      if(p.accion==='orden' && !datos.donacion.orden) {
+        datos.ordenes++;
+        datos.donacion.orden='ORDEN123';
+      }
       if(p.accion==='cancelar') datos.donacion.estado='Cancelada';
       cuerpo=datos.donacion;
     }
@@ -40,15 +45,7 @@ function servidor() {
     return {ok:true,status:200,json:async()=>copia};
   };
   datos.actions={
-    disable(){},enable(){},resolve(){return true;},reject(){return false;},
-    order:{
-      create:async payload=>{datos.ordenes++;datos.payload=payload;return 'ORDEN123';},
-      capture:async()=>{
-        datos.capturas++;
-        if(datos.capturarFalla)throw new Error('Conexión perdida al capturar');
-        return {status:'COMPLETED',payer:{name:{given_name:'Persona',surname:'Prueba'},email_address:'persona@example.test'},purchase_units:[{custom_id:datos.donacion.custom_id,payments:{captures:[{id:'CAPTURA123',status:'COMPLETED',amount:{value:datos.donacion.monto,currency_code:'MXN'}}]}}]};
-      }
-    }
+    disable(){},enable(){},resolve(){return true;},reject(){return false;}
   };
   return datos;
 }
@@ -73,18 +70,20 @@ async function iniciarCheckout(srv,ui) {
   assert.equal(await ui.opts.createOrder({},srv.actions),'ORDEN123');
 }
 
-test('registra antes de cobrar y vincula custom_id; no solicita otra captura al guardar',async()=>{
+test('Django crea la orden y el navegador solicita su captura sin enviar el resultado del pago',async()=>{
   const srv=servidor(),ui=navegador(srv);
   await iniciarCheckout(srv,ui);
   assert.equal(srv.donacion.estado,'Pendiente');
   assert.equal(srv.capturas,0);
-  assert.equal(srv.payload.purchase_units[0].custom_id,srv.donacion.custom_id);
+  assert.equal(srv.peticiones.find(p=>p.accion==='orden').orden,undefined);
   await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   assert.equal(srv.donacion.estado,'Completada');
   assert.equal(srv.capturas,1);assert.equal(srv.ordenes,1);assert.equal(ui.exitos,1);
-  const guardar=srv.peticiones.find(p=>p.accion==='completar');
-  assert.equal(guardar.nombre,'Persona Prueba');assert.equal(guardar.correo,'persona@example.test');
+  const capturar=srv.peticiones.find(p=>p.accion==='capturar');
+  assert.equal(capturar.orden,'ORDEN123');
+  assert.equal(capturar.resultado,undefined);
+  assert.equal(capturar.captura,undefined);
 });
 
 test('si falla el registro después del cargo, el botón reintenta guardar sin cobrar',async()=>{
@@ -92,22 +91,23 @@ test('si falla el registro después del cargo, el botón reintenta guardar sin c
   await iniciarCheckout(srv,ui);await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   assert.equal(ui.exitos,0);assert.equal(srv.donacion.estado,'Pendiente');
   assert.equal(await ui.opts.onClick({},srv.actions),false);
-  const boton=ui.wrapper.children.find(x=>x.textContent==='Reintentar guardado');
+  const boton=ui.wrapper.children.find(x=>x.textContent==='Verificar pago');
   assert.equal(boton.hidden,false);await boton.onclick();
   assert.equal(srv.donacion.estado,'Completada');assert.equal(srv.capturas,1);assert.equal(srv.ordenes,1);assert.equal(ui.exitos,1);
 });
 
-test('recupera tras recargar con la respuesta guardada y no crea otro cargo',async()=>{
+test('recupera tras recargar con la orden guardada y no crea otro cargo',async()=>{
   const srv=servidor(),ui=navegador(srv);srv.fallarGuardados=1;
   await iniciarCheckout(srv,ui);await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   const recargada=navegador(srv,{storage:ui.storage});await recargada.opts.onInit({},srv.actions);
+  await recargada.wrapper.children.find(x=>x.textContent==='Verificar pago').onclick();
   assert.equal(srv.donacion.estado,'Completada');assert.equal(srv.capturas,1);assert.equal(srv.ordenes,1);assert.equal(recargada.exitos,1);
 });
 
-test('storage bloqueado conserva el cobro en memoria para reintentar',async()=>{
+test('storage bloqueado conserva la orden en memoria para reintentar',async()=>{
   const srv=servidor(),ui=navegador(srv,{sinStorage:true});srv.fallarGuardados=1;
   await iniciarCheckout(srv,ui);await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
-  await ui.wrapper.children.find(x=>x.textContent==='Reintentar guardado').onclick();
+  await ui.wrapper.children.find(x=>x.textContent==='Verificar pago').onclick();
   assert.equal(srv.donacion.estado,'Completada');assert.equal(srv.capturas,1);
 });
 
@@ -115,7 +115,7 @@ test('captura incierta conserva pendiente y bloquea otro pago',async()=>{
   const srv=servidor(),ui=navegador(srv);srv.capturarFalla=true;
   await iniciarCheckout(srv,ui);await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   assert.equal(srv.donacion.estado,'Pendiente');assert.equal(srv.guardados,0);
-  assert.equal(await ui.opts.onClick({},srv.actions),false);assert.equal(srv.capturas,1);assert.equal(ui.exitos,0);
+  assert.equal(await ui.opts.onClick({},srv.actions),false);assert.equal(srv.capturas,0);assert.equal(ui.exitos,0);
 });
 
 test('cancelar antes de captura no registra una donación completada',async()=>{
@@ -133,5 +133,5 @@ test('la invitación admite monto libre, conserva la cita y evita doble clic',as
   assert.equal(srv.donacion.origen,'post_cita');assert.equal(srv.donacion.cita_id,'42');assert.equal(srv.donacion.monto,'235.50');
   await ui.opts.onApprove({orderID:'ORDEN123'},srv.actions);
   assert.equal(srv.donacion.estado,'Completada');assert.equal(srv.capturas,1);
-  assert.equal(srv.payload.purchase_units[0].amount.value,'235.50');
+  assert.equal(srv.peticiones.find(p=>p.url==='/iniciar').monto,'235.50');
 });

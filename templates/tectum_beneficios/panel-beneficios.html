@@ -12,7 +12,7 @@
 {% block content %}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
 <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/themes/airbnb.css">
-<script src="https://www.paypal.com/sdk/js?client-id={{ paypal_client_id }}&currency=MXN" defer></script>
+{% include 'includes/paypal_sdk_citas.html' with paypal_tarjetas=True %}
 {{ dias_disponibles_json|json_script:"dias-data" }}
 {% csrf_token %}
 

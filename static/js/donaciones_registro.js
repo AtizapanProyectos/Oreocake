@@ -1,4 +1,4 @@
-/* Registro de donaciones; el criterio de cobro es la respuesta COMPLETED del SDK. */
+/* Checkout y recuperación de donaciones verificadas por Django. */
 (() => {
     'use strict';
     if (window.HopeDonaciones) return;
@@ -22,6 +22,7 @@
             if (!respuesta.ok || resultado.status !== 'success') {
                 const error = new Error(resultado.message || 'No pudimos consultar tu donación.');
                 error.status = respuesta.status;
+                error.reintentarMetodo = resultado.reintentar_metodo;
                 throw error;
             }
             return resultado;
@@ -47,11 +48,11 @@
         if (opts.estado) texto.parentNode.insertBefore(controles, texto);
         else contenedor.parentNode.insertBefore(controles, contenedor.nextSibling);
         controles.append(texto);
-        const reintentar = document.createElement('button'); reintentar.type = 'button'; reintentar.hidden = true; reintentar.textContent = 'Reintentar guardado';
+        const reintentar = document.createElement('button'); reintentar.type = 'button'; reintentar.hidden = true; reintentar.textContent = 'Verificar pago';
         const consultar = document.createElement('button'); consultar.type = 'button'; consultar.hidden = true; consultar.textContent = 'Consultar mi donación';
         controles.append(reintentar, consultar);
         let donacion = null, scope = '', clave = '', cacheLocal = {}, acciones = null;
-        let checkout = false, trabajando = false, capturando = false, bloqueo = false, agradecida = null;
+        let checkout = false, trabajando = false, bloqueo = false, agradecida = null;
         const contexto = () => ({origen:opts.origen, ...(opts.citaId ? {cita_id:String(opts.citaId())} : {})});
         function mensaje(valor) { texto.textContent = valor; }
         function guardar(extra = {}) {
@@ -67,7 +68,7 @@
         function pendiente(error) {
             bloqueo = true;
             mensaje((error?.message ? error.message + '\n' : '') + 'Tu donación está pendiente de confirmar o guardar. No vuelvas a pagar si recibiste el cargo. Conserva esta referencia: ' + referencia());
-            reintentar.hidden = !cacheLocal.cobro;
+            reintentar.hidden = !donacion?.orden;
             consultar.hidden = !donacion;
             habilitar();
         }
@@ -86,12 +87,20 @@
             guardar();
             return donacion;
         }
-        async function guardarCobro() {
-            if (trabajando || !cacheLocal.cobro || !donacion) return;
-            trabajando = true; habilitar(); mensaje('Guardando tu donación. No repitas el pago…');
-            try { await actualizar('completar', cacheLocal.cobro); exito(); }
-            catch (error) { await incidencia('registro_pendiente'); pendiente(error); }
-            finally { trabajando = false; habilitar(); }
+        async function verificarPago(orden, sdkAcciones) {
+            if (trabajando || !donacion || !orden) return;
+            trabajando = true; habilitar(); mensaje('Confirmando tu donación con PayPal…');
+            try {
+                await actualizar('capturar', {orden});
+                if (donacion.estado === 'Completada') exito();
+                else pendiente();
+            } catch (error) {
+                if (error.reintentarMetodo && sdkAcciones?.restart) {
+                    checkout = false;
+                    return sdkAcciones.restart();
+                }
+                pendiente(error);
+            } finally { trabajando = false; checkout = false; habilitar(); }
         }
         async function preparar() {
             const ctx = contexto();
@@ -111,15 +120,10 @@
             if (donacion.estado === 'Cancelada') { borrar(clave); cacheLocal = {}; donacion = null; return; }
             guardar();
             if (donacion.estado === 'Completada') { exito(); return; }
-            if (cacheLocal.cobro) { bloqueo = true; await guardarCobro(); return; }
-            if (donacion.captura_iniciada) { pendiente(); return; }
+            if (donacion.captura_iniciada || cacheLocal.cobro) { pendiente(); return; }
             mensaje('Puedes retomar tu aporte de ' + dinero(donacion.monto) + '. Todavía no hay un cobro completado registrado.');
         }
-        async function incidencia(codigo) {
-            if (!donacion || donacion.estado !== 'Pendiente') return;
-            try { await actualizar('incidencia', {incidencia:codigo}); } catch (_) { /* Mantener la referencia local para recuperación. */ }
-        }
-        reintentar.onclick = guardarCobro;
+        reintentar.onclick = () => verificarPago(donacion?.orden);
         consultar.onclick = async () => {
             if (trabajando || !donacion) return;
             trabajando = true; habilitar();
@@ -149,7 +153,7 @@
                 if (bloqueo || donacion?.captura_iniciada || donacion?.estado === 'Completada') { checkout = false; habilitar(); return sdkAcciones.reject(); }
                 return sdkAcciones.resolve();
             },
-            async createOrder(_data, sdkAcciones) {
+            async createOrder() {
                 checkout = true; habilitar(); mensaje('Registrando tu aporte y preparando PayPal…');
                 try {
                     const valor = Number(opts.monto());
@@ -166,47 +170,17 @@
                         guardar();
                     }
                     if (donacion.estado !== 'Pendiente' || donacion.captura_iniciada) throw new Error('Consulta tu donación antes de continuar.');
-                    let orden = donacion.orden || cacheLocal.orden;
-                    if (!orden) {
-                        orden = await sdkAcciones.order.create({
-                            intent:'CAPTURE', purchase_units:[{description:donacion.descripcion, custom_id:donacion.custom_id,
-                                amount:{currency_code:donacion.moneda, value:donacion.monto}}],
-                            application_context:{shipping_preference:'NO_SHIPPING'}
-                        });
-                        guardar({orden});
-                    }
-                    await actualizar('orden', {orden});
+                    await actualizar('orden');
+                    if (!donacion.orden) throw new Error('No pudimos preparar la orden de PayPal.');
                     mensaje('Autoriza tu aporte de ' + dinero(donacion.monto) + ' en PayPal.');
-                    return orden;
+                    return donacion.orden;
                 } catch (error) {
-                    checkout = false; mensaje(error.message); await incidencia('creacion_fallida'); throw error;
+                    checkout = false; mensaje(error.message); throw error;
                 } finally { habilitar(); }
             },
             async onApprove(data, sdkAcciones) {
-                if (capturando || trabajando) return;
                 if (donacion?.estado === 'Completada') { exito(); return; }
-                if (donacion?.captura_iniciada) {
-                    if (cacheLocal.cobro) await guardarCobro(); else pendiente();
-                    return;
-                }
-                capturando = true;
-                checkout = true; habilitar(); mensaje('Confirmando tu donación con PayPal…');
-                try {
-                    await actualizar('capturar', {orden:data.orderID});
-                    if (donacion.estado === 'Completada') { exito(); return; }
-                    const orden = await sdkAcciones.order.capture();
-                    const unidad = orden.purchase_units?.[0];
-                    const captura = unidad?.payments?.captures?.[0];
-                    if (orden.status !== 'COMPLETED' || captura?.status !== 'COMPLETED') throw new Error('PayPal todavía no informó un cobro completado.');
-                    const pagador = orden.payer || orden.payment_source?.paypal || {};
-                    const nombre = [pagador.name?.given_name, pagador.name?.surname].filter(Boolean).join(' ');
-                    guardar({cobro:{resultado:'COMPLETED', orden:data.orderID, captura:captura.id,
-                        monto:captura.amount?.value, moneda:captura.amount?.currency_code,
-                        custom_id:unidad.custom_id || donacion.custom_id, nombre, correo:pagador.email_address || ''}});
-                    await guardarCobro();
-                } catch (error) {
-                    await incidencia('captura_incierta'); pendiente(error);
-                } finally { capturando = false; checkout = false; habilitar(); }
+                return verificarPago(data.orderID, sdkAcciones);
             },
             async onCancel() {
                 checkout = false;

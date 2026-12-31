@@ -1,9 +1,6 @@
-"""Reserva atómica de cuatro citas HOPE. PayPal conserva la captura del navegador.
-
-No usa credenciales PayPal ni consulta el estado de cargos externos. Los resultados
-inciertos conservan los horarios y requieren retomar la confirmación o revisión humana.
-"""
+"""Reserva atómica de cuatro citas HOPE, con pago verificado por el servidor."""
 import json
+import logging
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -17,7 +14,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import Cita, CuestionarioRegistro, EventoAuditoria, PerfilPsicologo, PlanMensual, TratamientoPaciente
+from .pagos_paypal import ErrorPayPal, capturar_checkout, crear_orden_checkout, variables_paypal_invalidas
 from .tarifas_hope import SESIONES_POR_PLAN, cotizar_plan_mensual_hope
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorPlan(Exception):
@@ -167,6 +167,7 @@ def _serializar(plan):
         'estado': plan.estado, 'monto': str(plan.monto), 'origen': plan.origen,
         'subtotal': cotizacion['subtotal'] if importe_vigente else None,
         'comision': cotizacion['comision'] if importe_vigente else None,
+        'orden': plan.orden_paypal,
         'tipo_servicio': plan.tipo_servicio, 'modalidad': plan.modalidad,
         'integrantes_familia': plan.integrantes_familia, 'vence': plan.vence.isoformat(),
         'citas': [dict(
@@ -356,6 +357,50 @@ def _plan_accesible(request, datos, bloquear=False):
     return plan
 
 
+def _capturar_plan(request):
+    orden = request.POST.get('orden')
+    with transaction.atomic():
+        plan = _plan_accesible(request, request.POST, bloquear=True)
+        if not orden or orden != plan.orden_paypal or plan.origen != 'paypal':
+            raise ErrorPlan('La orden no coincide con tu plan.', 409)
+        if plan.estado == PlanMensual.Estado.CONFIRMADO:
+            return JsonResponse(_serializar(plan))
+        if plan.estado == PlanMensual.Estado.RESERVADO:
+            if plan.vence <= timezone.now():
+                _liberar(plan, PlanMensual.Estado.EXPIRADO)
+                return _error(ErrorPlan('Tu reserva venció. Elige nuevamente tus cuatro fechas.', 409))
+            if plan.citas.filter(estado='Pendiente', psicologo__isnull=False).count() != 4:
+                raise ErrorPlan('El plan requiere revisión del personal antes de cobrarse.', 409)
+            plan.estado = PlanMensual.Estado.PROCESANDO
+            plan.save(update_fields=['estado'])
+        elif plan.estado != PlanMensual.Estado.PROCESANDO:
+            raise ErrorPlan('Esta reserva ya no está activa.', 409)
+
+    with transaction.atomic():
+        plan = _plan_accesible(request, request.POST, bloquear=True)
+        if plan.estado == PlanMensual.Estado.CONFIRMADO:
+            return JsonResponse(_serializar(plan))
+        if plan.estado != PlanMensual.Estado.PROCESANDO or plan.orden_paypal != orden:
+            raise ErrorPlan('El pago cambió de estado. Consulta tu plan antes de reintentar.', 409)
+        try:
+            plan.referencia, _ = capturar_checkout(
+                'plan', plan.pk, orden, f'plan-{plan.pk}', plan.monto,
+                solo_consultar=plan.vence <= timezone.now(),
+            )
+        except ErrorPayPal as error:
+            if error.detalle in ('INSTRUMENT_DECLINED', 'ORDER_NOT_APPROVED'):
+                plan.estado = PlanMensual.Estado.RESERVADO
+                plan.save(update_fields=['estado'])
+                return JsonResponse({
+                    'status': 'error', 'message': 'PayPal pidió elegir otro medio de pago.',
+                    'reintentar_metodo': error.detalle == 'INSTRUMENT_DECLINED',
+                }, status=409)
+            logger.warning('Captura PayPal por conciliar: plan=%s orden=%s', plan.pk, orden)
+            return _error(ErrorPlan(f'No pudimos verificar tu pago. Retoma la orden {orden} antes de volver a pagar.', 502))
+        _confirmar(plan, request)
+        return JsonResponse(_serializar(plan))
+
+
 @require_GET
 def estado(request):
     try:
@@ -375,9 +420,11 @@ def estado(request):
 @require_POST
 def actualizar(request):
     try:
+        accion = request.POST.get('accion')
+        if accion == 'capturar':
+            return _capturar_plan(request)
         with transaction.atomic():
             plan = _plan_accesible(request, request.POST, bloquear=True)
-            accion = request.POST.get('accion')
             if plan.estado == PlanMensual.Estado.CONFIRMADO:
                 return JsonResponse(_serializar(plan))
             if plan.estado in [PlanMensual.Estado.CANCELADO, PlanMensual.Estado.EXPIRADO]:
@@ -388,17 +435,28 @@ def actualizar(request):
                 _liberar(plan, PlanMensual.Estado.EXPIRADO)
                 return JsonResponse(_serializar(plan))
             revision = request.user.is_superuser and request.POST.get('revisado') == '1'
-            if accion == 'cancelar':
-                if plan.estado == PlanMensual.Estado.PROCESANDO and not revision:
+            if accion == 'orden':
+                if plan.origen != 'paypal' or plan.estado != PlanMensual.Estado.RESERVADO:
+                    raise ErrorPlan('Consulta el estado de tu plan antes de iniciar un pago.', 409)
+                if list(variables_paypal_invalidas()):
+                    raise ErrorPlan('PayPal no está disponible por el momento.', 503)
+                if not plan.orden_paypal:
+                    try:
+                        plan.orden_paypal = crear_orden_checkout(
+                            'plan', plan.pk, f'plan-{plan.pk}', plan.monto,
+                            permitir_tarjetas=True, descripcion='Plan Mensual HOPE · 4 sesiones',
+                        )
+                    except ErrorPayPal:
+                        raise ErrorPlan('No se pudo abrir PayPal. Retoma la misma reserva para reintentar.', 502)
+                    plan.save(update_fields=['orden_paypal'])
+            elif accion == 'cancelar':
+                if plan.estado == PlanMensual.Estado.PROCESANDO and (not revision or plan.orden_paypal):
                     raise ErrorPlan('Hay un pago pendiente de resolver. Contacta al personal antes de cancelar.', 409)
                 _liberar(plan, PlanMensual.Estado.CANCELADO)
-            elif accion == 'capturar':
-                plan.estado = PlanMensual.Estado.PROCESANDO
-                plan.save(update_fields=['estado'])
             elif accion == 'confirmar':
+                if not revision or plan.orden_paypal or plan.estado != PlanMensual.Estado.PROCESANDO:
+                    raise ErrorPlan('El plan requiere una captura verificada por el servidor.', 409)
                 referencia = request.POST.get('referencia', '').strip()
-                if not revision and (plan.estado != PlanMensual.Estado.PROCESANDO or request.POST.get('resultado') != 'COMPLETED'):
-                    raise ErrorPlan('El pago necesita confirmación o revisión del personal.', 409)
                 if not 1 <= len(referencia) <= 64 or not referencia.isascii() or not referencia.isalnum():
                     raise ErrorPlan('Conserva la referencia del pago para confirmar el plan.')
                 plan.referencia = referencia

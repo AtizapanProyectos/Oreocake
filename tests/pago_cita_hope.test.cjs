@@ -115,3 +115,43 @@ test('el plan muestra el subtotal de las cuatro sesiones y una sola comisión', 
   assert.equal(elementos.get('total').textContent, '$520.00 MXN');
   assert.equal(elementos.get('por-sesion').textContent, '$130.00 MXN por sesión');
 });
+
+test('el plan mensual reserva, crea y confirma una sola orden mediante Django', async () => {
+  const planMensual = readFileSync('static/js/plan_mensual.js', 'utf8');
+  const logica = planMensual.slice(planMensual.indexOf('async function actualizar('),
+    planMensual.indexOf("document.querySelectorAll('[data-pm-abrir]')"));
+  const llamadas = [];
+  const elementos = new Map();
+  let botones;
+  const sandbox = {
+    window: {paypal: {Buttons(config) { botones = config; return {render: async () => {}}; }}},
+    admin: false, paypalRenderizado: false, checkoutEnCurso: false,
+    plan: {plan_id: 27, estado: 'reservado'}, espera() {},
+    mensaje(texto) { assert.fail(texto); },
+    $(id) {
+      if (!elementos.has(id)) elementos.set(id, {});
+      return elementos.get(id);
+    },
+    async reservar() {
+      llamadas.push(['reservar']);
+      return this.plan;
+    },
+    async api(ruta, datos, post) {
+      llamadas.push([ruta, {...datos}, post]);
+      if (datos.accion === 'orden') return {plan_id: 27, estado: 'reservado', orden: 'ORDENPLAN'};
+      return {plan_id: 27, estado: 'confirmado', orden: 'ORDENPLAN'};
+    },
+    presentarPlan(data) { sandbox.plan = data; },
+  };
+  sandbox.reservar = sandbox.reservar.bind(sandbox);
+  runInNewContext(logica + '\nrenderPayPal();', sandbox);
+  const orden = await botones.createOrder();
+  assert.equal(orden, 'ORDENPLAN');
+  await botones.onApprove({orderID: orden}, {});
+  assert.deepEqual(llamadas, [
+    ['reservar'],
+    ['actualizar', {plan_id: 27, accion: 'orden'}, true],
+    ['actualizar', {plan_id: 27, accion: 'capturar', orden: 'ORDENPLAN'}, true],
+  ]);
+  assert.equal(sandbox.plan.estado, 'confirmado');
+});

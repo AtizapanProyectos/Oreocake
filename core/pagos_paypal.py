@@ -56,28 +56,41 @@ def _orden(ruta, identificador, datos=None):
         raise ErrorPayPal() from error
 
 
-def crear_orden(pago, *, permitir_tarjetas=False):
+def crear_orden_checkout(tipo, clave, referencia, monto, *,
+                         permitir_tarjetas=False, descripcion=None, custom_id=None):
+    unidad = {
+        "reference_id": str(referencia),
+        "amount": {"currency_code": "MXN", "value": f"{monto:.2f}"},
+    }
+    if descripcion:
+        unidad["description"] = descripcion
+    if custom_id:
+        unidad["custom_id"] = custom_id
     datos = {
         "intent": "CAPTURE",
-        "purchase_units": [{
-            "reference_id": str(pago.cita_id),
-            "amount": {"currency_code": "MXN", "value": f"{pago.monto:.2f}"},
-        }],
+        "purchase_units": [unidad],
     }
     if not permitir_tarjetas:
         datos["payment_source"] = {"paypal": {"experience_context": {"shipping_preference": "NO_SHIPPING"}}}
-    contenido = _orden("", f"hope-cita-{pago.pk}-orden", datos)
+    contenido = _orden("", f"hope-{tipo}-{clave}-orden", datos)
+    if not isinstance(contenido, dict):
+        raise ErrorPayPal()
     orden = contenido.get("id")
     if not isinstance(orden, str) or not orden.isascii() or not orden.isalnum() or len(orden) > 64:
         raise ErrorPayPal()
     return orden
 
 
-def _consultar_orden(pago):
+def crear_orden(pago, *, permitir_tarjetas=False):
+    return crear_orden_checkout("cita", pago.pk, pago.cita_id, pago.monto,
+                                permitir_tarjetas=permitir_tarjetas)
+
+
+def _consultar_orden(orden):
     base, token = _cliente()
     try:
         respuesta = requests.get(
-            f"{base}/v2/checkout/orders/{pago.orden}",
+            f"{base}/v2/checkout/orders/{orden}",
             headers={"Authorization": f"Bearer {token}"}, timeout=8,
         )
         respuesta.raise_for_status()
@@ -86,27 +99,35 @@ def _consultar_orden(pago):
         raise ErrorPayPal() from error
 
 
-def capturar_orden(pago, solo_consultar=False):
+def capturar_checkout(tipo, clave, orden, referencia, total, *, solo_consultar=False, custom_id=None):
     if solo_consultar:
-        contenido = _consultar_orden(pago)
+        contenido = _consultar_orden(orden)
     else:
         try:
-            contenido = _orden(f"/{pago.orden}/capture", f"hope-cita-{pago.pk}-captura")
+            contenido = _orden(f"/{orden}/capture", f"hope-{tipo}-{clave}-captura")
         except ErrorPayPal as error:
             if error.detalle != "ORDER_ALREADY_CAPTURED":
                 raise
-            contenido = _consultar_orden(pago)
+            contenido = _consultar_orden(orden)
     try:
         unidad, = contenido["purchase_units"]
         captura, = unidad["payments"]["captures"]
         monto = captura["amount"]
-        if (contenido["id"] != pago.orden or contenido["status"] != "COMPLETED" or
-                unidad["reference_id"] != str(pago.cita_id) or captura["status"] != "COMPLETED" or
-                monto["currency_code"] != "MXN" or Decimal(monto["value"]) != pago.monto):
+        if (contenido["id"] != orden or contenido["status"] != "COMPLETED" or
+                (referencia is not None and unidad["reference_id"] != str(referencia)) or
+                (custom_id is not None and unidad["custom_id"] != custom_id) or
+                captura["status"] != "COMPLETED" or monto["currency_code"] != "MXN" or
+                Decimal(monto["value"]) != total):
             raise ErrorPayPal()
         identificador = captura["id"]
         if not isinstance(identificador, str) or not identificador or len(identificador) > 64:
             raise ErrorPayPal()
-        return identificador
+        return identificador, contenido
     except (ValueError, KeyError, TypeError, InvalidOperation) as error:
         raise ErrorPayPal() from error
+
+
+def capturar_orden(pago, solo_consultar=False):
+    captura, _ = capturar_checkout("cita", pago.pk, pago.orden, pago.cita_id, pago.monto,
+                                    solo_consultar=solo_consultar)
+    return captura
