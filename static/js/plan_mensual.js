@@ -1,4 +1,4 @@
-/* Plan Mensual: la captura PayPal continúa en el navegador, como la sesión suelta. */
+/* Plan Mensual con reserva y pago verificado por Django. */
 (() => {
     'use strict';
     const dialog = document.getElementById('pm-dialog');
@@ -62,7 +62,11 @@
                 ...(post ? {body: params} : {})
             });
             const data = await response.json();
-            if (!response.ok || data.status !== 'success') throw new Error(data.message || 'No pudimos completar la solicitud.');
+            if (!response.ok || data.status !== 'success') {
+                const error = new Error(data.message || 'No pudimos completar la solicitud.');
+                error.reintentarMetodo = data.reintentar_metodo;
+                throw error;
+            }
             return data;
         } catch (error) {
             if (error.name === 'AbortError') throw new Error('La respuesta está tardando. Consulta tu plan antes de volver a intentar el pago.');
@@ -235,11 +239,19 @@
             fechaHoy = data.hoy; fechaLimite = data.fecha_limite;
             $('terapeuta').textContent = data.psicologo_asignado ? 'Tus horarios con ' + data.psicologo_asignado.nombre : 'Elegiremos un terapeuta disponible para tus cuatro fechas.';
             configCotizada = JSON.stringify(configuracion);
-            $('total').textContent = moneda(data.monto);
-            $('por-sesion').textContent = moneda(data.por_sesion) + ' por sesión';
+            mostrarPrecioPlan(data);
             if (!terapeutas.length) mensaje(data.aviso || (data.psicologo_asignado ? 'Tu terapeuta asignado no tiene horarios disponibles para esta modalidad. Contacta al equipo para revisar tus opciones.' : 'No hay horarios disponibles para esta modalidad por ahora.'), true);
         } catch (error) { if (version === generacion) mensaje(error.message, true); }
         finally { if (version === generacion) { espera(false); renderCalendario(); renderSeleccion(); } }
+    }
+    function mostrarPrecioPlan(data) {
+        $('total').textContent = moneda(data.monto);
+        if (data.comision > 0) {
+            $('por-sesion').textContent = moneda(data.subtotal / 4) + ' por sesión · '
+                + moneda(data.subtotal) + ' de sesiones + ' + moneda(data.comision) + ' de comisión de plataforma';
+        } else {
+            $('por-sesion').textContent = moneda(data.por_sesion ?? Number(data.monto) / 4) + ' por sesión';
+        }
     }
     function presentarPlan(data) {
         plan = data; clave = data.clave;
@@ -251,13 +263,15 @@
         $('integrantes-label').hidden = data.tipo_servicio !== 'familiar';
         $('config').hidden = true;
         $('sin-cobro').hidden = data.origen !== 'admin';
-        $('total').textContent = moneda(data.monto);
-        $('por-sesion').textContent = moneda(Number(data.monto) / 4) + ' por sesión';
+        mostrarPrecioPlan(data);
         $('cancelar-reserva').hidden = data.estado !== 'reservado';
         $('reintentar').hidden = !['reservado', 'procesando'].includes(data.estado);
-        $('confirmar-recuperado').hidden = data.estado !== 'procesando' || !leer().referencia;
+        $('confirmar-recuperado').hidden = data.estado !== 'procesando' || !data.orden || admin;
         $('recargar').hidden = data.estado !== 'confirmado';
-        if (admin) { $('admin-confirmar').hidden = true; $('revision').hidden = !['reservado', 'procesando'].includes(data.estado); }
+        if (admin) {
+            $('admin-confirmar').hidden = true;
+            $('revision').hidden = Boolean(data.orden) || data.estado !== 'procesando';
+        }
         renderSeleccion();
         if (data.estado === 'confirmado') {
             limpiarGuardado();
@@ -304,11 +318,16 @@
         presentarPlan(data);
         return data;
     }
-    async function confirmarGuardado() {
+    async function confirmarGuardado(orden, actions) {
         espera(true, 'Confirmando tus cuatro citas…');
         try {
-            await actualizar('confirmar', {referencia: leer().referencia || '', resultado: 'COMPLETED'});
-        } catch (error) { mensaje(error.message + '\nNo repitas el pago. Puedes retomar la confirmación o contactar al equipo.', true); $('reintentar').hidden = false; }
+            await actualizar('capturar', {orden});
+        } catch (error) {
+            if (error.reintentarMetodo && actions?.restart) return actions.restart();
+            mensaje(error.message + '\nSi recibiste el cargo, retoma la confirmación antes de volver a pagar.', true);
+            $('confirmar-recuperado').hidden = false;
+            $('reintentar').hidden = false;
+        }
         finally { espera(false); }
     }
     function renderPayPal() {
@@ -326,30 +345,23 @@
                 }
                 return actions.resolve();
             },
-            createOrder: async (_data, actions) => {
+            createOrder: async () => {
                 checkoutEnCurso = true;
                 espera(true, 'Apartando tus cuatro horarios y preparando el pago…');
                 try {
                     const reserva = await reservar();
                     if (reserva.estado !== 'reservado') throw new Error('Consulta el estado de tu plan antes de continuar.');
-                    espera(true, 'Esperando tu autorización en PayPal…');
-                    return await actions.order.create({purchase_units: [{amount: {currency_code: 'MXN', value: Number(reserva.monto).toFixed(2)}}]});
+                    const preparada = await actualizar('orden');
+                    if (preparada.estado !== 'reservado' || !preparada.orden) {
+                        throw new Error('Tu reserva ya no está activa. Consulta el estado de tu plan.');
+                    }
+                    return preparada.orden;
                 } catch (error) { checkoutEnCurso = false; mensaje(error.message, true); throw error; }
                 finally { espera(checkoutEnCurso, 'Esperando tu autorización en PayPal…'); }
             },
             onApprove: async (data, actions) => {
-                espera(true, 'Procesando tu pago. Estamos preparando tus cuatro citas…');
                 try {
-                    const iniciado = await actualizar('capturar');
-                    if (iniciado.estado !== 'procesando') throw new Error('Tu reserva ya no está activa. Consulta el estado de tu plan.');
-                    espera(true, 'Procesando tu pago. No cierres esta ventana…');
-                    const pago = await actions.order.capture();
-                    if (pago.status !== 'COMPLETED') throw new Error('PayPal aún no confirmó el pago. Contacta al equipo antes de volver a pagar.');
-                    guardar({referencia: pago.id || data.orderID});
-                    await confirmarGuardado();
-                } catch (error) {
-                    mensaje(error.message + '\nNo vuelvas a pagar si recibiste el cargo. Consulta tu plan o contacta al equipo.', true);
-                    $('reintentar').hidden = false;
+                    await confirmarGuardado(data.orderID, actions);
                 } finally { checkoutEnCurso = false; espera(false); }
             },
             onCancel: async () => {
@@ -423,7 +435,7 @@
         if (opener) opener.focus();
     });
     $('reintentar').onclick = async () => { try { if (!await consultar()) { mensaje(); await cargarDisponibilidad(); } } catch (error) { mensaje(error.message, true); } };
-    $('confirmar-recuperado').onclick = confirmarGuardado;
+    $('confirmar-recuperado').onclick = () => confirmarGuardado(plan.orden);
     $('cancelar-reserva').onclick = async () => { espera(true); try { await actualizar('cancelar'); } catch (error) { mensaje(error.message, true); } finally { espera(false); } };
     $('recargar').onclick = () => location.reload();
     if (admin) {

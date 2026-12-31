@@ -74,9 +74,8 @@ from .models import *
 from . import puente
 from .cuestionario_data import CUESTIONARIO_CLINICO, CUESTIONARIO_HOPE
 from .tarifas_hope import (
-    COMISION_SESION_INDIVIDUAL_EN_LINEA_HOPE, PRECIO_POR_PERSONA, PRECIO_SESION_GRUPAL,
-    PRECIO_SESION_INDIVIDUAL_EN_LINEA_HOPE, VIGENCIA_TARIFAS,
-    precio_por_persona_vigente, tarifas_individuales_vigentes,
+    COMISION_FIJA_CON_IVA, PRECIO_INDIVIDUAL_HOPE, PRECIO_POR_PERSONA, PRECIO_SESION_GRUPAL,
+    PROPORCION_NETA, VIGENCIA_TARIFAS, desglose_precio_hope, precios_planes_hope,
 )
 from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
@@ -334,26 +333,20 @@ def calcular_precio_sesion(tipo_sesion, integrantes_familia=None, *, convenio=No
     else:
         subtotal = base
 
-    tarifas_hope = tarifas_individuales_vigentes() if convenio == 'hope' else {}
-    if convenio == 'hope' and tipo_sesion == 'individual' and modalidad == 'En línea':
-        subtotal = PRECIO_SESION_INDIVIDUAL_EN_LINEA_HOPE
-        comision = COMISION_SESION_INDIVIDUAL_EN_LINEA_HOPE
-    elif modalidad in tarifas_hope:
+    if convenio == 'hope' and modalidad in PRECIO_INDIVIDUAL_HOPE:
         if tipo_sesion == 'individual':
-            subtotal = tarifas_hope[modalidad]['sesion']
+            subtotal = PRECIO_INDIVIDUAL_HOPE[modalidad]
         else:
             subtotal = PRECIO_POR_PERSONA * (integrantes_normalizados or 2)
-        comision = 0
+        precio = desglose_precio_hope(subtotal)
     else:
         comision = round(subtotal * COMISION_PORCENTAJE_SESION[tipo_sesion], 2)
-    total = round(subtotal + comision, 2)
+        precio = {'subtotal': subtotal, 'comision': comision, 'total': round(subtotal + comision, 2)}
 
     return {
         'tipo_sesion': tipo_sesion,
         'integrantes_familia': integrantes_normalizados,
-        'subtotal': subtotal,
-        'comision': comision,
-        'total': total,
+        **precio,
     }
 
 
@@ -940,7 +933,7 @@ def inicio(request):
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'articulos_prensa': articulos,
         'precios_individual_hope': _precios_sesion_individual_hope(),
-        'precio_por_persona': precio_por_persona_vigente(),
+        'precio_por_persona': PRECIO_POR_PERSONA,
         'precio_sesion_grupal': PRECIO_SESION_GRUPAL,
         'menciones_medios': MencionMedios.objects.filter(publicado=True, fecha_publicacion__lte=timezone.localdate()),
     }
@@ -1556,7 +1549,8 @@ def panel_generico(request):
                   pdf_enviado=Exists(reportes_paciente.filter(correo_enviado=True)))
         .order_by('-fecha', '-hora', '-pk')[:10])
 
-    precios_individual_hope = {} if (es_beneficios or es_usuario_tectum) else _precios_sesion_individual_hope()
+    es_hope = not (es_beneficios or es_usuario_tectum)
+    precios_individual_hope = _precios_sesion_individual_hope() if es_hope else {}
     precio_individual_en_linea = precios_individual_hope.get('En línea', {})
     respuesta = render(request, plantilla_panel, {
         'dias_disponibles_json': dias_json,
@@ -1593,10 +1587,10 @@ def panel_generico(request):
         # 3/11/2026 — flag gradual del método "sube tu comprobante de transferencia"
         # (solo HOPE; TECTUM In-House no paga y Beneficios usa su propio template)
         'transferencia_habilitada': (not es_beneficios and not es_usuario_tectum and ConfigTransferencia.esta_habilitado_para(request.user)),
-        'tarifas_individuales': tarifas_individuales_vigentes() if not (es_beneficios or es_usuario_tectum) else {},
+        'precios_plan_mensual': precios_planes_hope() if es_hope else {},
         'precios_individual_hope': precios_individual_hope,
         'precio_individual_en_linea': precio_individual_en_linea,
-        'precio_por_persona': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
+        'precio_por_persona': PRECIO_POR_PERSONA if es_hope else None,
         # 🔥 NUEVO: se manda al frontend para que el resumen de costos en
         # tiempo real (JS) use exactamente los mismos números que el backend.
         'precios_config_json': json.dumps({
@@ -1605,7 +1599,9 @@ def panel_generico(request):
             'incremento_integrante_familiar': 0 if es_usuario_tectum else INCREMENTO_POR_INTEGRANTE_FAMILIAR,
             'min_integrantes_familiar': MIN_INTEGRANTES_FAMILIAR,
             'individual_hope': precios_individual_hope,
-            'persona_hope': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
+            'persona_hope': PRECIO_POR_PERSONA if es_hope else None,
+            'comision_fija_hope': str(COMISION_FIJA_CON_IVA),
+            'proporcion_neta_hope': str(PROPORCION_NETA),
         }),
     })
     # Los tres paneles incluyen la invitación para donar después de agendar.
@@ -1615,11 +1611,18 @@ def panel_generico(request):
 
 def inscribir_taller_ajax(request):
     if request.method == 'POST' and request.user.is_authenticated:
+        from .talleres_paypal import slug_taller_de_pago
+
         taller_id = request.POST.get('taller_id')
         try:
             taller = Taller.objects.get(id=taller_id)
             if taller.tipo == Taller.TIPO_SESION_GRUPAL_HOPE:
                 return JsonResponse({'status': 'error', 'message': 'El equipo confirma la inscripción a la sesión grupal después de verificar el pago.'}, status=409)
+            slug_pago = slug_taller_de_pago(taller.nombre)
+            if slug_pago:
+                detalle = 'taller_detalle_pareja' if slug_pago == 'pareja' else 'taller_detalle_adolescente'
+                return JsonResponse({'status': 'error', 'message': 'Completa el pago para inscribirte a este taller.',
+                                     'registro_url': reverse(detalle)}, status=409)
             if taller.cupos_disponibles > 0:
                 InscripcionTaller.objects.get_or_create(paciente=request.user, taller=taller)
                 
@@ -2229,7 +2232,7 @@ def crear_orden_cita_paypal(request):
             if (pago.orden or '').startswith(PREFIJO_PAYPAL_MANUAL):
                 return JsonResponse({'status': 'error', 'message': 'Esta orden se verifica desde recepción.'}, status=409)
             if not pago.orden:
-                pago.orden = crear_orden(pago, permitir_tarjetas=paciente_recepcion is not None or _convenio_cita(request) == 'hope')
+                pago.orden = crear_orden(pago, permitir_tarjetas=True)
                 pago.save(update_fields=['orden'])
     except ErrorPayPal as error:
         causa = error.__cause__
@@ -2321,53 +2324,6 @@ def cancelar_reserva_paypal(request):
 
 def _id_paypal_valido(valor, maximo=64):
     return 1 <= len(valor) <= maximo and valor.isascii() and valor.isalnum()
-
-
-@require_POST
-def recepcion_reservar_paypal_manual(request):
-    from .pagos_paypal import variables_paypal_invalidas
-
-    if not request.user.is_superuser:
-        return _error_acceso_paypal(request)
-    if 'PAYPAL_CLIENT_ID' in variables_paypal_invalidas():
-        return JsonResponse({'status': 'error', 'message': 'Configura el Client ID de PayPal.'}, status=503)
-    paciente = User.objects.filter(pk=_paciente_paypal_id(request), perfil__isnull=False).first()
-    if paciente is None or 'paciente_id' not in request.POST or request.POST.get('es_tectum') == '1':
-        return JsonResponse({'status': 'error', 'message': 'Selecciona un paciente y una cita de pago.'}, status=400)
-    orden = request.POST.get('orden', '')
-    if not _id_paypal_valido(orden, 64 - len(PREFIJO_PAYPAL_MANUAL)):
-        return JsonResponse({'status': 'error', 'message': 'Orden PayPal inválida.'}, status=400)
-    referencia = PREFIJO_PAYPAL_MANUAL + orden
-    try:
-        with transaction.atomic():
-            pago = _guardar_cita_paciente(request, reservar_pago=True, paciente_recepcion=paciente)
-            if not isinstance(pago, PagoCitaPayPal):
-                return pago
-            es_manual = (pago.orden or '').startswith(PREFIJO_PAYPAL_MANUAL)
-            if pago.captura_iniciada or (pago.orden and not es_manual):
-                return JsonResponse({'status': 'error', 'message': 'Verifica la orden pendiente antes de intentar otro cobro.'}, status=409)
-            pago.orden = referencia
-            pago.save(update_fields=['orden'])
-    except IntegrityError:
-        return JsonResponse({'status': 'error', 'message': 'La orden o el horario ya están en uso.'}, status=409)
-    return JsonResponse({'status': 'success', 'referencia': referencia, 'monto': f'{pago.monto:.2f}'})
-
-
-@require_POST
-@transaction.atomic
-def recepcion_preparar_paypal_manual(request):
-    if not request.user.is_superuser:
-        return _error_acceso_paypal(request)
-    pago = PagoCitaPayPal.objects.select_for_update().filter(
-        orden=request.POST.get('orden', ''), orden__startswith=PREFIJO_PAYPAL_MANUAL,
-        cita__paciente_id=_paciente_paypal_id(request), cita__estado='Pendiente',
-    ).first()
-    if not pago or pago.captura_iniciada or pago.vence <= timezone.now():
-        return JsonResponse({'status': 'error', 'message': 'El horario venció o ya hay un intento de cobro para verificar.'}, status=409)
-    # A partir de este punto la captura podría ocurrir aunque el navegador se cierre.
-    pago.captura_iniciada = True
-    pago.save(update_fields=['captura_iniciada'])
-    return JsonResponse({'status': 'success'})
 
 
 @require_POST
@@ -4623,6 +4579,7 @@ def sesion_pareja(request):
     now_local = timezone.localtime(timezone.now())
     hoy = now_local.date()
     fecha_limite = hoy + timedelta(days=90)
+    es_hope = _convenio_cita(request) == 'hope'
 
     dias_json = obtener_slots_globales(hoy, fecha_limite, "", tipo_sesion="pareja")
 
@@ -4634,7 +4591,8 @@ def sesion_pareja(request):
 
     context = {
         'dias_disponibles_json': dias_json,
-        'precio_por_persona': precio_por_persona_vigente() if _convenio_cita(request) == 'hope' else None,
+        'precio_por_persona': PRECIO_POR_PERSONA if es_hope else None,
+        'precio_pareja_hope': calcular_precio_sesion('pareja', convenio='hope') if es_hope else None,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
@@ -4658,7 +4616,7 @@ def sesion_familia(request):
 
     context = {
         'dias_disponibles_json': dias_json,
-        'precio_por_persona': precio_por_persona_vigente() if _convenio_cita(request) == 'hope' else None,
+        'precio_por_persona': PRECIO_POR_PERSONA if _convenio_cita(request) == 'hope' else None,
         'dias_disponibles': dias_html,
         'mostrar_completar_perfil': request.GET.get('completar_perfil') == '1',  
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
@@ -4934,8 +4892,7 @@ def procesar_registro_taller(request):
 def panel_admin_agendar_cita(request):
     """Pantalla para que el admin busque un paciente y le agende la cita."""
     return render(request, 'admin_agendar_cita.html', {
-        'tarifas_individuales': tarifas_individuales_vigentes(),
-        'precio_por_persona': precio_por_persona_vigente(),
+        'precios_plan_mensual': precios_planes_hope(),
         'precios_config_json': json.dumps({
             'base': PRECIO_BASE_SESION,
             'comision_pct': COMISION_PORCENTAJE_SESION,
@@ -6343,22 +6300,40 @@ def taller_detalle_adolescente(request):
     }
     context = {
         'taller': taller,
-        'paypal_client_id': settings.PAYPAL_CLIENT_ID  # 👈 ¡AQUÍ ESTÁ LA MAGIA!
+        'paypal_client_id': settings.PAYPAL_CLIENT_ID,
+        'taller_paypal': 'adolescentes',
     }
 
     return render(request, 'taller_detalle_adolescente.html', context)
+
+
+def _registrar_taller_publico(nombre, telefono, correo, taller_seleccionado):
+    registro, creado = RegistroTallerPublico.objects.get_or_create(
+        correo=correo, taller_seleccionado=taller_seleccionado,
+        defaults={'nombre': nombre, 'telefono': telefono},
+    )
+    if creado:
+        usuario = User.objects.filter(email__iexact=correo).first()
+        if usuario:
+            taller = Taller.objects.filter(
+                Q(nombre__icontains=taller_seleccionado) | Q(tipo__icontains=taller_seleccionado)
+            ).exclude(tipo=Taller.TIPO_SESION_GRUPAL_HOPE).first()
+            if taller:
+                InscripcionTaller.objects.get_or_create(paciente=usuario, taller=taller)
+    return registro, creado
+
 
 @require_POST
 @csrf_protect
 def procesar_registro_taller(request):
     """
-    Recibe la petición POST (AJAX) desde el frontend (por PayPal o por transferencia manual).
-    Extrae los datos y los guarda en el modelo RegistroTallerPublico.
+    Registra un taller público gratuito.
     """
     nombre = request.POST.get('nombre')
     telefono = request.POST.get('telefono')
     correo = request.POST.get('correo')
     taller_seleccionado = request.POST.get('taller_seleccionado')
+    from .talleres_paypal import es_taller_de_pago
     
     # Validamos que lleguen todos los datos requeridos
     if not all([nombre, telefono, correo, taller_seleccionado]):
@@ -6367,17 +6342,11 @@ def procesar_registro_taller(request):
             'message': 'Por favor, completa todos los campos (Nombre, Teléfono, Correo) antes de procesar el pago.'
         }, status=400)
     
+    if 'paypal_order_id' in request.POST or es_taller_de_pago(taller_seleccionado):
+        return JsonResponse({'status': 'error', 'message': 'Este taller requiere un pago verificado.'}, status=409)
+
     try:
-        # Usamos get_or_create para manejar correctamente la restricción unique_together
-        # que tienes en tu modelo ['correo', 'taller_seleccionado'].
-        registro, creado = RegistroTallerPublico.objects.get_or_create(
-            correo=correo,
-            taller_seleccionado=taller_seleccionado,
-            defaults={
-                'nombre': nombre,
-                'telefono': telefono,
-            }
-        )
+        _, creado = _registrar_taller_publico(nombre, telefono, correo, taller_seleccionado)
         
         if not creado:
              # Si no se creó, es porque ya existía un registro con ese correo para este taller específico.
@@ -6386,15 +6355,6 @@ def procesar_registro_taller(request):
                  'message': 'Ya existe un registro con este correo para este taller. Si tienes dudas, contáctanos por WhatsApp.'
              })
              
-        # 🔥 MULTISERVICIO: Si el correo pertenece a un usuario con cuenta en HOPE, lo vinculamos a su panel
-        user_match = User.objects.filter(email__iexact=correo).first()
-        if user_match:
-            taller_obj = Taller.objects.filter(
-                Q(nombre__icontains=taller_seleccionado) | Q(tipo__icontains=taller_seleccionado)
-            ).first()
-            if taller_obj:
-                InscripcionTaller.objects.get_or_create(paciente=user_match, taller=taller_obj)
-
         # Registro guardado con éxito
         return JsonResponse({
             'status': 'success',
@@ -6419,7 +6379,8 @@ def taller_detalle_pareja(request):
     }
     context = {
         'taller': taller,
-        'paypal_client_id': settings.PAYPAL_CLIENT_ID 
+        'paypal_client_id': settings.PAYPAL_CLIENT_ID,
+        'taller_paypal': 'pareja',
     }
 
     return render(request, 'taller_detalle_pareja.html', context)
@@ -12510,8 +12471,7 @@ def recepcion_agendar_cita(request):
         pago.nombre_paciente = _recepcion_nombre_paciente(pago.cita)
     contexto = {
         # Mismo contrato de precios que el agendador admin (para el resumen referencial)
-        'tarifas_individuales': tarifas_individuales_vigentes(),
-        'precio_por_persona': precio_por_persona_vigente(),
+        'precios_plan_mensual': precios_planes_hope(),
         'precios_config_json': json.dumps({
             'base': PRECIO_BASE_SESION,
             'comision_pct': COMISION_PORCENTAJE_SESION,
@@ -12519,8 +12479,7 @@ def recepcion_agendar_cita(request):
             'min_integrantes_familiar': MIN_INTEGRANTES_FAMILIAR,
         }),
         # 🪑 Marca de recepción: preset de modalidad y botón de regreso
-        'paypal_disponible': 'PAYPAL_CLIENT_ID' not in paypal_invalidas,
-        'paypal_manual': bool(paypal_invalidas) and 'PAYPAL_CLIENT_ID' not in paypal_invalidas,
+        'paypal_disponible': not paypal_invalidas,
         'paypal_variables_invalidas': paypal_invalidas,
         'paypal_pendientes': pendientes_paypal,
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,

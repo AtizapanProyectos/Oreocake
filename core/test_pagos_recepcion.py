@@ -50,13 +50,13 @@ class PagosRecepcionTests(TestCase):
         self.assertContains(panel, '$11.00 de comisión de plataforma')
         precios_panel = json.loads(panel.context['precios_config_json'])['individual_hope']
         self.assertEqual(precios_panel['En línea']['total'], 131)
-        self.assertEqual(precios_panel['Presencial']['total'], 150)
+        self.assertEqual(precios_panel['Presencial']['total'], 163)
 
         recepcion = {'paciente_id': self.paciente.pk}
         casos = (
             ('En línea', cliente_paciente, {}, 'ORDENPANEL', 120, 11, 131),
             ('En línea', self.client, recepcion, 'ORDENRECEPCION', 120, 11, 131),
-            ('Presencial', self.client, recepcion, 'ORDENPRESENCIAL', 150, 0, 150),
+            ('Presencial', self.client, recepcion, 'ORDENPRESENCIAL', 150, 13, 163),
         )
         for i, (modalidad, cliente, extra, orden, subtotal, comision, total) in enumerate(casos, 10):
             with self.subTest(modalidad=modalidad, orden=orden):
@@ -74,7 +74,8 @@ class PagosRecepcionTests(TestCase):
                 self.assertEqual(str(PagoCitaPayPal.objects.get(orden=orden).monto), f'{total:.2f}')
 
     @patch('core.views._notificar_cita_paciente')
-    def test_recepcion_agenda_sin_anticipacion_minima(self, notificar):
+    @patch('core.pagos_paypal.crear_orden', side_effect=['ORDENPRESENCIAL', 'ORDENONLINE'])
+    def test_recepcion_agenda_sin_anticipacion_minima(self, crear, notificar):
         from datetime import datetime
         for modalidad in ('Presencial', 'En línea'):
             for hora, metodo in (('10:00', 'efectivo'), ('11:00', 'clip_presencial'), ('12:00', None)):
@@ -84,10 +85,8 @@ class PagosRecepcionTests(TestCase):
                     datos = {**self.datos, 'hora': hora, 'modalidad': modalidad, 'es_tectum': '0'}
                     if metodo:
                         datos['metodo_pago_presencial'] = metodo
-                    else:
-                        datos['orden'] = 'ORDENPRESENCIAL' if modalidad == 'Presencial' else 'ORDENONLINE'
                     with patch('django.utils.timezone.now', return_value=inicio - timedelta(minutes=15)):
-                        ruta = 'recepcion_confirmar_cita' if metodo else 'recepcion_reservar_paypal_manual'
+                        ruta = 'recepcion_confirmar_cita' if metodo else 'crear_orden_cita_paypal'
                         respuesta = self.client.post(reverse(ruta), datos)
                     self.assertEqual(respuesta.json()['status'], 'success', respuesta.content)
                     cita = Cita.objects.get(fecha=self.datos['fecha'], hora=hora)
@@ -139,7 +138,8 @@ class PagosRecepcionTests(TestCase):
                 self.assertEqual(pago.cita.psicologo_id, self.doctor.pk)
                 cuerpo_paypal = crear.call_args.args[2]
                 self.assertNotIn('payment_source', cuerpo_paypal)
-                self.assertEqual(cuerpo_paypal['purchase_units'][0]['amount']['value'], f'{pago.monto:.2f}')
+                self.assertEqual(cuerpo_paypal['purchase_units'][0]['amount']['value'], '508.00')
+                self.assertEqual(str(pago.monto), '508.00')
 
                 with self.captureOnCommitCallbacks(execute=True) as callbacks:
                     for _ in range(2):
@@ -232,11 +232,11 @@ class PagosRecepcionTests(TestCase):
 
     @override_settings(PAYPAL_CLIENT_SECRET='')
     @patch('core.pagos_paypal.crear_orden')
-    def test_sin_secreto_muestra_checkout_manual_y_transferencia(self, crear):
+    def test_sin_secreto_no_habilita_checkout_y_ofrece_transferencia(self, crear):
         respuesta = self.client.get(reverse('recepcion_agendar_cita'))
-        self.assertContains(respuesta, 'const paypalManual = true;')
-        self.assertContains(respuesta, 'enable-funding=card')
-        self.assertNotContains(respuesta, 'value="paypal" disabled')
+        self.assertNotContains(respuesta, 'enable-funding=card')
+        self.assertContains(respuesta, 'value="paypal" disabled')
+        self.assertContains(respuesta, 'PAYPAL_CLIENT_SECRET')
         self.assertContains(respuesta, 'value="transferencia" checked')
         with self.assertLogs('core.views', level='ERROR') as registro:
             respuesta = self.client.post(reverse('crear_orden_cita_paypal'), self.datos)
@@ -256,19 +256,13 @@ class PagosRecepcionTests(TestCase):
 
     @override_settings(PAYPAL_CLIENT_SECRET='')
     @patch('core.views._notificar_cita_paciente')
-    def test_checkout_manual_reserva_y_solo_recepcion_confirma(self, notificar):
-        reservar = reverse('recepcion_reservar_paypal_manual')
-        preparar = reverse('recepcion_preparar_paypal_manual')
-        respuesta = self.client.post(reservar, {**self.datos, 'orden': 'ORDENMANUAL', 'modalidad': 'Presencial'})
-        self.assertEqual(respuesta.json()['status'], 'success', respuesta.content)
-        referencia = respuesta.json()['referencia']
-        pago = PagoCitaPayPal.objects.get(orden=referencia)
-        datos_orden = {'orden': referencia, 'paciente_id': self.paciente.pk}
+    def test_solo_recepcion_confirma_una_orden_manual_historica(self, notificar):
+        pago = self._pago_historico('ORDENMANUAL', iniciado=False)
+        datos_orden = {'orden': pago.orden, 'paciente_id': self.paciente.pk}
         conciliar = reverse('recepcion_conciliar_paypal_manual', args=[pago.pk])
         verificacion = {'decision': 'confirmar', 'transaccion': 'TRANSACCIONREAL', 'revisado': '1'}
         self.assertEqual(self.client.post(conciliar, verificacion).status_code, 404)
-        self.assertEqual(self.client.post(preparar, datos_orden).json()['status'], 'success')
-        self.assertEqual(self.client.post(preparar, datos_orden).status_code, 409)
+        PagoCitaPayPal.objects.filter(pk=pago.pk).update(captura_iniciada=True)
         self.assertEqual(self.client.post(reverse('capturar_orden_cita_paypal'), datos_orden).status_code, 409)
         self.assertEqual(pago.cita.estado, 'Pendiente')
         self.assertIsNone(pago.captura)
@@ -280,8 +274,7 @@ class PagosRecepcionTests(TestCase):
         self.assertEqual(self.client.post(conciliar, {**verificacion, 'revisado': ''}).status_code, 400)
 
         self.client.force_login(self.paciente)
-        for url, datos in ((reservar, self.datos), (preparar, datos_orden), (conciliar, verificacion)):
-            self.assertEqual(self.client.post(url, datos).status_code, 403)
+        self.assertEqual(self.client.post(conciliar, verificacion).status_code, 403)
 
         self.client.force_login(self.recepcion)
         with self.captureOnCommitCallbacks(execute=True):
@@ -296,16 +289,18 @@ class PagosRecepcionTests(TestCase):
         self.assertEqual(evento.detalles['orden'], 'ORDENMANUAL')
         notificar.assert_called_once()
 
+    def _pago_historico(self, orden, iniciado=True):
+        cita = Cita.objects.create(
+            paciente=self.paciente, psicologo=self.doctor, fecha=self.datos['fecha'],
+            hora=self.datos['hora'], estado='Pendiente', modalidad='Presencial',
+        )
+        return PagoCitaPayPal.objects.create(
+            cita=cita, orden='recepcion:' + orden, monto=110, captura_iniciada=iniciado,
+            vence=timezone.now() + timedelta(minutes=15),
+        )
+
     def test_liberar_orden_revisada_suelta_el_horario(self):
-        respuesta = self.client.post(reverse('recepcion_reservar_paypal_manual'), {
-            **self.datos, 'orden': 'ORDENCANCELADA',
-        })
-        referencia = respuesta.json()['referencia']
-        pago = PagoCitaPayPal.objects.get(orden=referencia)
-        respuesta = self.client.post(reverse('recepcion_preparar_paypal_manual'), {
-            'orden': referencia, 'paciente_id': self.paciente.pk,
-        })
-        self.assertEqual(respuesta.status_code, 200)
+        pago = self._pago_historico('ORDENCANCELADA')
         respuesta = self.client.post(reverse('recepcion_conciliar_paypal_manual', args=[pago.pk]), {
             'decision': 'liberar', 'revisado': '1',
         })

@@ -932,7 +932,7 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-heart"></i>
                     </div>
                     <h3 class="serv-title">Terapia de Pareja</h3>
-                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona</span>{% else %}$200 <span class="serv-curr">MXN</span>{% endif %}</p>
+                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona + comisión</span>{% else %}$200 <span class="serv-curr">MXN</span>{% endif %}</p>
                     <p class="serv-desc">Mejoren la comunicación, resuelvan acuerdos y fortalezcan el vínculo afectivo de su relación.</p>
                     <button type="button" class="serv-btn serv-btn-pareja">
                         <span>Agendar en Pareja</span> <i class="fas fa-arrow-right"></i>
@@ -948,7 +948,7 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-people-roof"></i>
                     </div>
                     <h3 class="serv-title">Terapia Familiar</h3>
-                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona</span>{% else %}Desde $200 <span class="serv-curr">MXN</span>{% endif %}</p>
+                    <p class="serv-price">{% if precio_por_persona %}${{ precio_por_persona }} <span class="serv-curr">MXN por persona + comisión</span>{% else %}Desde $200 <span class="serv-curr">MXN</span>{% endif %}</p>
                     <p class="serv-desc">Acompañamiento sistémico para armonizar la convivencia, crianza y dinámicas del hogar.</p>
                     <button type="button" class="serv-btn serv-btn-familiar">
                         <span>Agendar Familiar</span> <i class="fas fa-arrow-right"></i>
@@ -967,7 +967,7 @@ function mostrarErrorCita(mensaje, opts) {
                     <button type="button" onclick="cambiarIntegrantesFamilia(1)" style="width: 40px; height: 40px; border-radius: 50%; border: none; background: var(--c-orange); color: white; font-size: 20px; font-weight: 800; cursor: pointer; transition: 0.2s;">+</button>
                 </div>
                 <p style="font-size: 12px; color: var(--text-muted); text-align: center; margin: 10px 0 0 0;">
-                    {% if precio_por_persona %}${{ precio_por_persona }} MXN por integrante (mínimo 2).{% else %}Precio base + $100 MXN por cada integrante adicional (mínimo 2).{% endif %}
+                    {% if precio_por_persona %}${{ precio_por_persona }} MXN por integrante (mínimo 2), más una comisión por el total de la sesión.{% else %}Precio base + $100 MXN por cada integrante adicional (mínimo 2).{% endif %}
                 </p>
             </div>
         </div>
@@ -1412,7 +1412,7 @@ function mostrarErrorCita(mensaje, opts) {
                 </label>
             </div>
 
-            <button id="btn-procesar-taller" class="btn-brutal" style="width: 100%; background: var(--c-pink); color: white;">Pagar e Inscribirme</button>
+            <button id="btn-procesar-taller" class="btn-brutal" style="width: 100%; background: var(--c-pink); color: white;">Confirmar inscripción</button>
         </div>
     </div>
 </div>
@@ -1935,8 +1935,9 @@ function calcularPrecioFrontend(tipo, integrantes) {
     if (tipo === 'individual' && tarifa) return tarifa;
     if (PRECIOS_CONFIG.persona_hope && (tipo === 'pareja' || tipo === 'familiar')) {
         const personas = tipo === 'pareja' ? 2 : Math.max(Number(integrantes) || 2, 2);
-        const total = PRECIOS_CONFIG.persona_hope * personas;
-        return { subtotal: total, comision: 0, total };
+        const subtotal = PRECIOS_CONFIG.persona_hope * personas;
+        const total = Math.ceil((subtotal + Number(PRECIOS_CONFIG.comision_fija_hope)) / Number(PRECIOS_CONFIG.proporcion_neta_hope));
+        return { subtotal, comision: total - subtotal, total };
     }
     const base = PRECIOS_CONFIG.base[tipo] ?? PRECIOS_CONFIG.base.individual;
     const pct = PRECIOS_CONFIG.comision_pct[tipo] ?? PRECIOS_CONFIG.comision_pct.individual;
@@ -2367,7 +2368,7 @@ function prepararWhatsAppTransferencia(el) {
     }
 
     // =========================================================================
-    // LÓGICA DE INSCRIPCIÓN Y PAGO SIMULADO PARA TALLERES
+    // INSCRIPCIÓN A TALLERES
     // =========================================================================
     let tallerSeleccionadoId = null;
 
@@ -2408,6 +2409,10 @@ function prepararWhatsAppTransferencia(el) {
         .then(data => {
             btn.innerHTML = originalText;
             btn.disabled = false;
+            if (data.registro_url) {
+                window.location.assign(data.registro_url);
+                return;
+            }
             
             if(data.status === 'success') { 
                 cerrarPagoTaller();

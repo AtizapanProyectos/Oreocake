@@ -5,7 +5,7 @@
 
 {% block content %}
 {% include 'includes/donaciones_runtime.html' %}
-<script src="https://www.paypal.com/sdk/js?client-id={{ paypal_client_id }}&currency=MXN&locale=es_MX" defer></script>
+<script src="https://www.paypal.com/sdk/js?client-id={{ paypal_client_id }}&currency=MXN&locale=es_MX&enable-funding=card" defer></script>
 {% csrf_token %}
 
 <style>

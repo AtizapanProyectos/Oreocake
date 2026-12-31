@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import Cita, ConsentimientoInformado, EsquemaHorarioPsicologo, EventoAuditoria, PerfilPsicologo, PlanMensual, TratamientoPaciente, UsuarioPerfil
+from .pagos_paypal import ErrorPayPal
 from .planes_mensuales import liberar_planes_vencidos
 
 
@@ -35,6 +36,7 @@ class VersionEstáticosPlanTests(SimpleTestCase):
         self.assertEqual(plantilla.render(Context()), plantilla.render(Context()))
 
 
+@override_settings(PAYPAL_CLIENT_ID='prueba', PAYPAL_CLIENT_SECRET='simulado', PAYPAL_MODE='sandbox')
 class PlanMensualTests(TestCase):
     def setUp(self):
         self.paciente = User.objects.create_user('paciente', email='paciente@example.test')
@@ -60,6 +62,23 @@ class PlanMensualTests(TestCase):
     def actualizar(self, plan, accion, **datos):
         return self.client.post(reverse('plan_mensual_actualizar'), {'plan_id': plan.pk, 'accion': accion, **datos})
 
+    def ordenar(self, plan, orden='ORDENPLAN'):
+        with patch('core.pagos_paypal._orden', return_value={'id': orden}) as paypal:
+            respuesta = self.actualizar(plan, 'orden', monto='0.01')
+        self.assertEqual(respuesta.json()['orden'], orden)
+        self.assertEqual(paypal.call_args.args[2]['purchase_units'][0]['amount']['value'], f'{plan.monto:.2f}')
+        plan.refresh_from_db()
+
+    def capturar(self, plan, captura='CAPTURAPLAN', monto=None):
+        detalle = {'id': plan.orden_paypal, 'status': 'COMPLETED', 'purchase_units': [{
+            'reference_id': f'plan-{plan.pk}', 'payments': {'captures': [{
+                'id': captura, 'status': 'COMPLETED',
+                'amount': {'currency_code': 'MXN', 'value': monto or str(plan.monto)},
+            }]},
+        }]}
+        with patch('core.pagos_paypal._orden', return_value=detalle):
+            return self.actualizar(plan, 'capturar', orden=plan.orden_paypal)
+
     def test_precio_servidor_y_cuatro_pendientes_sin_notificar(self):
         with patch('core.views._notificar_cita_paciente') as notificar:
             respuesta = self.reservar(monto='0.01')
@@ -72,11 +91,29 @@ class PlanMensualTests(TestCase):
         notificar.assert_not_called()
 
     def test_precios_pareja_familiar(self):
-        for servicio, integrantes, esperado in [('pareja', '', '860'), ('familiar', '2', '860'), ('familiar', '4', '1720')]:
+        for servicio, integrantes, subtotal, comision in (
+            ('pareja', '', 960, 51), ('familiar', '2', 960, 51), ('familiar', '4', 1920, 98),
+        ):
             with self.subTest(servicio=servicio, integrantes=integrantes):
                 respuesta = self.client.get(reverse('plan_mensual_disponibilidad'), {'tipo_servicio': servicio, 'integrantes_familia': integrantes})
                 self.assertEqual(respuesta.status_code, 200)
-                self.assertEqual(Decimal(respuesta.json()['monto']), Decimal(esperado))
+                cotizacion = respuesta.json()
+                self.assertEqual(cotizacion['subtotal'], subtotal)
+                self.assertEqual(cotizacion['comision'], comision)
+                self.assertEqual(Decimal(cotizacion['monto']), Decimal(subtotal + comision))
+
+    def test_plan_individual_presencial_guarda_el_importe_de_una_sola_comision(self):
+        respuesta = self.reservar(modalidad='Presencial', monto='0.01').json()
+        self.assertEqual((respuesta['subtotal'], respuesta['comision'], Decimal(respuesta['monto'])), (520, 30, Decimal(550)))
+        plan = PlanMensual.objects.get()
+        self.assertEqual(plan.monto, Decimal(550))
+        self.assertEqual(plan.citas.count(), 4)
+        self.ordenar(plan, 'ORDENPLAN550')
+
+        PlanMensual.objects.filter(pk=plan.pk).update(monto=520, orden_paypal=None)
+        anterior = self.client.get(reverse('plan_mensual_estado'), {'plan_id': plan.pk}).json()
+        self.assertEqual(Decimal(anterior['monto']), Decimal(520))
+        self.assertIsNone(anterior['comision'])
 
     def test_fechas_invalidas_no_crean_plan(self):
         casos = [self.seleccion[:3], self.seleccion + self.seleccion[:1], [self.seleccion[0]] * 4,
@@ -148,13 +185,14 @@ class PlanMensualTests(TestCase):
     def test_pago_no_se_reutiliza_en_otro_plan(self):
         self.reservar()
         primero = PlanMensual.objects.get()
-        self.actualizar(primero, 'capturar')
-        self.actualizar(primero, 'confirmar', resultado='COMPLETED', referencia='PAGO123')
+        self.ordenar(primero)
+        self.assertEqual(self.capturar(primero).status_code, 200)
         seleccion = [{**c, 'hora': '11:00 AM'} for c in self.seleccion]
         self.reservar(clave=str(uuid4()), citas=json.dumps(seleccion))
         segundo = PlanMensual.objects.latest('pk')
-        self.actualizar(segundo, 'capturar')
-        self.assertEqual(self.actualizar(segundo, 'confirmar', resultado='COMPLETED', referencia='PAGO123').status_code, 409)
+        self.ordenar(segundo, 'ORDENPLAN2')
+        self.assertEqual(self.actualizar(segundo, 'capturar', orden=primero.orden_paypal).status_code, 409)
+        self.assertEqual(self.capturar(segundo).status_code, 409)
         segundo.refresh_from_db()
         self.assertEqual(segundo.estado, 'procesando')
         self.assertEqual(segundo.citas.filter(estado='Pendiente').count(), 4)
@@ -162,11 +200,13 @@ class PlanMensualTests(TestCase):
     def test_captura_confirmacion_y_reintento_notifican_una_vez(self):
         self.reservar()
         plan = PlanMensual.objects.get()
-        self.assertEqual(self.actualizar(plan, 'capturar').json()['estado'], 'procesando')
+        self.ordenar(plan)
         with patch('core.views._notificar_cita_paciente') as notificar:
             with self.captureOnCommitCallbacks(execute=True):
-                respuesta = self.actualizar(plan, 'confirmar', resultado='COMPLETED', referencia='PAYPAL123')
-                repetida = self.actualizar(plan, 'confirmar', resultado='COMPLETED', referencia='PAYPAL123')
+                respuesta = self.capturar(plan)
+                with patch('core.pagos_paypal._orden') as paypal:
+                    repetida = self.actualizar(plan, 'capturar', orden=plan.orden_paypal)
+                paypal.assert_not_called()
             self.assertEqual(notificar.call_count, 4)
         self.assertEqual(respuesta.json()['estado'], 'confirmado')
         self.assertEqual(repetida.json()['estado'], 'confirmado')
@@ -177,16 +217,21 @@ class PlanMensualTests(TestCase):
         self.reservar()
         plan = PlanMensual.objects.get()
         self.assertEqual(self.actualizar(plan, 'confirmar', resultado='COMPLETED', referencia='PAYPAL123').status_code, 409)
-        self.actualizar(plan, 'capturar')
-        self.assertEqual(self.actualizar(plan, 'confirmar', resultado='PENDING', referencia='PAYPAL123').status_code, 409)
+        self.ordenar(plan)
+        self.assertEqual(self.capturar(plan, monto='0.01').status_code, 502)
         self.assertEqual(plan.citas.filter(estado='Pendiente').count(), 4)
 
     def test_expiracion_libera_las_cuatro_y_no_captura(self):
         self.reservar()
         plan = PlanMensual.objects.get()
+        self.ordenar(plan)
         PlanMensual.objects.filter(pk=plan.pk).update(vence=timezone.now() - timedelta(minutes=1))
-        respuesta = self.actualizar(plan, 'capturar')
-        self.assertEqual(respuesta.json()['estado'], 'expirado')
+        with patch('core.pagos_paypal._orden') as paypal:
+            respuesta = self.actualizar(plan, 'capturar', orden=plan.orden_paypal)
+        paypal.assert_not_called()
+        self.assertEqual(respuesta.status_code, 409)
+        plan.refresh_from_db()
+        self.assertEqual(plan.estado, 'expirado')
         self.assertEqual(plan.citas.filter(estado='Cancelada', psicologo=None).count(), 4)
 
     def test_reserva_expirada_aparece_disponible_en_agenda_normal(self):
@@ -200,7 +245,9 @@ class PlanMensualTests(TestCase):
     def test_captura_incierta_no_se_libera_ni_se_cancela_por_paciente(self):
         self.reservar()
         plan = PlanMensual.objects.get()
-        self.actualizar(plan, 'capturar')
+        self.ordenar(plan)
+        with patch('core.pagos_paypal._orden', side_effect=ErrorPayPal()):
+            self.assertEqual(self.actualizar(plan, 'capturar', orden=plan.orden_paypal).status_code, 502)
         PlanMensual.objects.update(vence=timezone.now() - timedelta(days=1))
         liberar_planes_vencidos()
         self.assertEqual(self.actualizar(plan, 'cancelar').status_code, 409)
@@ -258,7 +305,7 @@ class PlanMensualTests(TestCase):
     def test_admin_resuelve_captura_tras_revision(self):
         self.reservar()
         plan = PlanMensual.objects.get()
-        self.actualizar(plan, 'capturar')
+        PlanMensual.objects.filter(pk=plan.pk).update(estado='procesando')
         self.client.force_login(self.admin)
         self.assertEqual(self.actualizar(plan, 'cancelar', paciente_id=self.paciente.pk).status_code, 409)
         self.assertEqual(self.actualizar(plan, 'cancelar', paciente_id=self.paciente.pk, revisado='1').json()['estado'], 'cancelado')
@@ -267,7 +314,7 @@ class PlanMensualTests(TestCase):
     def test_admin_confirma_pago_revisado(self):
         self.reservar()
         plan = PlanMensual.objects.get()
-        self.actualizar(plan, 'capturar')
+        PlanMensual.objects.filter(pk=plan.pk).update(estado='procesando')
         self.client.force_login(self.admin)
         respuesta = self.actualizar(plan, 'confirmar', paciente_id=self.paciente.pk, revisado='1', referencia='REVISION123')
         self.assertEqual(respuesta.json()['estado'], 'confirmado')
@@ -292,8 +339,8 @@ class PlanMensualTests(TestCase):
     def test_presencial_regla_existente_y_pases(self):
         self.assertEqual(self.reservar(modalidad='Presencial').status_code, 200)
         plan = PlanMensual.objects.get()
-        self.actualizar(plan, 'capturar')
-        respuesta = self.actualizar(plan, 'confirmar', resultado='COMPLETED', referencia='PRESENCIAL1')
+        self.ordenar(plan)
+        respuesta = self.capturar(plan)
         self.assertTrue(all(c['pase_url'] for c in respuesta.json()['citas']))
         self.assertTrue(all(plan.citas.values_list('codigo_pase', flat=True)))
 
@@ -329,8 +376,8 @@ class PlanMensualTests(TestCase):
     def test_panel_muestra_cuatro_citas_sin_pedir_otro_pago(self):
         self.reservar()
         plan = PlanMensual.objects.get()
-        self.actualizar(plan, 'capturar')
-        self.actualizar(plan, 'confirmar', resultado='COMPLETED', referencia='PANEL123')
+        self.ordenar(plan)
+        self.capturar(plan)
         respuesta = self.client.get(reverse('panel_generico'))
         self.assertContains(respuesta, 'No necesitas repetir el pago.')
         self.assertContains(respuesta, 'Otras citas confirmadas', count=1)

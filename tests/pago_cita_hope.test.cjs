@@ -61,10 +61,15 @@ test('el panel muestra el desglose de la sesión suelta según la modalidad', ()
       return elementos.get(id);
     }},
     window: {tipoServicioAgendado: 'individual', modalidadSeleccionada: 'En línea'},
-    PRECIOS_CONFIG: {individual_hope: {
-      'En línea': {subtotal: 120, comision: 11, total: 131},
-      'Presencial': {subtotal: 150, comision: 0, total: 150},
-    }},
+    PRECIOS_CONFIG: {
+      individual_hope: {
+        'En línea': {subtotal: 120, comision: 11, total: 131},
+        'Presencial': {subtotal: 150, comision: 13, total: 163},
+      },
+      persona_hope: 120,
+      comision_fija_hope: '4.64',
+      proporcion_neta_hope: '0.95418',
+    },
   };
   runInNewContext(precios + '\nactualizarResumenPrecio();', sandbox);
   assert.match(elementos.get('precio-dinamico').innerHTML, /\$131\.00/);
@@ -72,6 +77,81 @@ test('el panel muestra el desglose de la sesión suelta según la modalidad', ()
   assert.match(elementos.get('desglose-precio').innerHTML, /\$11\.00 de comisión de plataforma/);
   sandbox.window.modalidadSeleccionada = 'Presencial';
   sandbox.actualizarResumenPrecio();
-  assert.match(elementos.get('precio-dinamico').innerHTML, /\$150\.00/);
-  assert.equal(elementos.get('desglose-precio').innerHTML, 'Precio final');
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$163\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$13\.00 de comisión de plataforma/);
+
+  sandbox.window.tipoServicioAgendado = 'pareja';
+  sandbox.window.integrantesFamilia = 5;
+  sandbox.actualizarResumenPrecio();
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$257\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$240\.00 de sesión/);
+
+  sandbox.window.tipoServicioAgendado = 'familiar';
+  sandbox.window.integrantesFamilia = 3;
+  sandbox.actualizarResumenPrecio();
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$383\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$23\.00 de comisión de plataforma/);
+});
+
+test('el plan muestra el subtotal de las cuatro sesiones y una sola comisión', () => {
+  const fuente = readFileSync('static/js/plan_mensual.js', 'utf8');
+  const precios = fuente.slice(fuente.indexOf('function mostrarPrecioPlan('),
+    fuente.indexOf('function presentarPlan('));
+  const elementos = new Map();
+  const sandbox = {
+    moneda: valor => '$' + Number(valor).toFixed(2) + ' MXN',
+    $(id) {
+      if (!elementos.has(id)) elementos.set(id, {});
+      return elementos.get(id);
+    },
+  };
+  runInNewContext(precios, sandbox);
+  sandbox.mostrarPrecioPlan({monto: '550.00', subtotal: 520, comision: 30});
+  assert.equal(elementos.get('total').textContent, '$550.00 MXN');
+  assert.match(elementos.get('por-sesion').textContent, /\$130\.00 MXN por sesión/);
+  assert.match(elementos.get('por-sesion').textContent, /\$520\.00 MXN de sesiones \+ \$30\.00 MXN/);
+
+  sandbox.mostrarPrecioPlan({monto: '520.00', subtotal: null, comision: null});
+  assert.equal(elementos.get('total').textContent, '$520.00 MXN');
+  assert.equal(elementos.get('por-sesion').textContent, '$130.00 MXN por sesión');
+});
+
+test('el plan mensual reserva, crea y confirma una sola orden mediante Django', async () => {
+  const planMensual = readFileSync('static/js/plan_mensual.js', 'utf8');
+  const logica = planMensual.slice(planMensual.indexOf('async function actualizar('),
+    planMensual.indexOf("document.querySelectorAll('[data-pm-abrir]')"));
+  const llamadas = [];
+  const elementos = new Map();
+  let botones;
+  const sandbox = {
+    window: {paypal: {Buttons(config) { botones = config; return {render: async () => {}}; }}},
+    admin: false, paypalRenderizado: false, checkoutEnCurso: false,
+    plan: {plan_id: 27, estado: 'reservado'}, espera() {},
+    mensaje(texto) { assert.fail(texto); },
+    $(id) {
+      if (!elementos.has(id)) elementos.set(id, {});
+      return elementos.get(id);
+    },
+    async reservar() {
+      llamadas.push(['reservar']);
+      return this.plan;
+    },
+    async api(ruta, datos, post) {
+      llamadas.push([ruta, {...datos}, post]);
+      if (datos.accion === 'orden') return {plan_id: 27, estado: 'reservado', orden: 'ORDENPLAN'};
+      return {plan_id: 27, estado: 'confirmado', orden: 'ORDENPLAN'};
+    },
+    presentarPlan(data) { sandbox.plan = data; },
+  };
+  sandbox.reservar = sandbox.reservar.bind(sandbox);
+  runInNewContext(logica + '\nrenderPayPal();', sandbox);
+  const orden = await botones.createOrder();
+  assert.equal(orden, 'ORDENPLAN');
+  await botones.onApprove({orderID: orden}, {});
+  assert.deepEqual(llamadas, [
+    ['reservar'],
+    ['actualizar', {plan_id: 27, accion: 'orden'}, true],
+    ['actualizar', {plan_id: 27, accion: 'capturar', orden: 'ORDENPLAN'}, true],
+  ]);
+  assert.equal(sandbox.plan.estado, 'confirmado');
 });

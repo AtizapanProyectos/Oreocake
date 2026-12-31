@@ -30,26 +30,21 @@
         </div>
     </div>
     <div class="pm-banner-footer">
-        {% if tarifas_individuales %}
-            {% for modalidad, tarifa in tarifas_individuales.items %}
-            <div class="pm-banner-price"><strong>${{ tarifa.paquete }}<span> MXN</span></strong><span>Individual · {{ modalidad }}</span></div>
-            {% endfor %}
-        {% else %}
-        <div class="pm-banner-price"><strong>$440<span> MXN</span></strong><span>Individual</span></div>
-        {% endif %}
+        {% for modalidad, cotizacion in precios_plan_mensual.individuales.items %}
+        <div class="pm-banner-price">
+            <strong>${{ cotizacion.total }}<span> MXN</span></strong><span>Individual · {{ modalidad }}</span>
+            {% if cotizacion.comision %}<span>${{ precios_plan_mensual.individual_presencial_por_sesion }} por sesión + ${{ cotizacion.comision }} de comisión por el plan</span>{% endif %}
+        </div>
+        {% endfor %}
         <div class="pm-banner-details">
-            {% if precio_por_persona %}
-            <p>Pareja <strong>${% widthratio precio_por_persona 1 8 %} MXN</strong> · Familiar desde <strong>${% widthratio precio_por_persona 1 8 %} MXN</strong></p>
-            {% else %}
-            <p>Pareja <strong>$860</strong> · Familiar desde <strong>$860</strong></p>
-            {% endif %}
+            <p>Pareja <strong>${{ precios_plan_mensual.pareja.total }} MXN</strong> · Familiar desde <strong>${{ precios_plan_mensual.pareja.total }} MXN</strong></p>
             <small>Cuatro fechas distintas dentro de 30 días.{% if plan_admin %} Importe de referencia. Se agenda sin cobro.{% endif %}</small>
         </div>
         <div class="pm-acciones">
             {% if plan_admin %}
             <button type="button" class="pm-btn" data-pm-abrir="admin">Agendar cuatro citas sin cobro</button>
             {% else %}
-            <button type="button" class="pm-btn" data-pm-abrir="paypal">Elegir fechas y pagar con PayPal</button>
+            <button type="button" class="pm-btn" data-pm-abrir="paypal">Elegir fechas y pagar con PayPal o tarjeta</button>
             <button type="button" class="pm-btn pm-btn-claro" data-pm-abrir="transferencia">Pagar por transferencia</button>
             {% endif %}
         </div>
