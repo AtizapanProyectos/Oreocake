@@ -14,8 +14,8 @@ from .views import calcular_precio_sesion
 class TarifasHopeTests(TestCase):
     @patch('core.tarifas_hope.timezone.localdate', return_value=date(2027, 1, 1))
     def test_tarifas_de_citas_y_paquetes_2027(self, hoy):
-        casos = [('individual', 'En línea', None, 120, 400),
-                 ('individual', 'Presencial', None, 150, 520),
+        casos = [('individual', 'En línea', None, 131, 400),
+                 ('individual', 'Presencial', None, 131, 520),
                  ('pareja', 'En línea', None, 240, 960),
                  ('familiar', 'Presencial', 3, 360, 1440)]
         for servicio, modalidad, integrantes, sesion, paquete in casos:
@@ -31,8 +31,11 @@ class TarifasHopeTests(TestCase):
 
     @patch('core.tarifas_hope.timezone.localdate', return_value=date(2026, 12, 31))
     def test_tarifas_previas_al_corte(self, hoy):
-        self.assertEqual(calcular_precio_sesion('individual', convenio='hope')['total'], 110)
-        self.assertEqual(_configuracion({'modalidad': 'Presencial'})[-1], Decimal(440))
+        for modalidad in ('En línea', 'Presencial'):
+            with self.subTest(modalidad=modalidad):
+                self.assertEqual(calcular_precio_sesion('individual', convenio='hope', modalidad=modalidad)['total'], 131)
+                self.assertEqual(_configuracion({'modalidad': modalidad})[-1], Decimal(440))
+        self.assertEqual(calcular_precio_sesion('pareja', convenio='hope')['total'], 215)
 
     def test_sesion_grupal_requiere_confirmacion_del_personal(self):
         paciente = User.objects.create_user('paciente-grupal')

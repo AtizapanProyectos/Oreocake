@@ -1,14 +1,15 @@
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
-    Cita, ComprobanteTransferencia, DiaFestivo, EsquemaHorarioPsicologo, EventoAuditoria, PagoCitaPayPal,
+    Cita, ComprobanteTransferencia, ConsentimientoInformado, DiaFestivo, EsquemaHorarioPsicologo, EventoAuditoria, PagoCitaPayPal,
     PerfilPsicologo, TratamientoPaciente, UsuarioPerfil,
 )
 
@@ -33,6 +34,35 @@ class PagosRecepcionTests(TestCase):
             'animo': 'Bien', 'tipo_servicio': 'familiar', 'integrantes_familia': '4',
         }
         self.client.force_login(self.recepcion)
+
+    @patch('core.pagos_paypal._orden')
+    def test_sesion_individual_mismo_precio_en_panel_recepcion_y_paypal(self, orden_paypal):
+        ConsentimientoInformado.objects.create(
+            paciente=self.paciente, nombre_firmante='Paciente', firma_base64='firma',
+            archivo_pdf='consentimiento.pdf',
+        )
+        cliente_paciente = Client()
+        cliente_paciente.force_login(self.paciente)
+        panel = cliente_paciente.get(reverse('panel_generico'))
+        self.assertContains(panel, '$131.00')
+        self.assertEqual(json.loads(panel.context['precios_config_json'])['individual_hope'], 131)
+
+        for modalidad, cliente, extra, orden in (
+            ('En línea', cliente_paciente, {}, 'ORDENPANEL'),
+            ('Presencial', self.client, {'paciente_id': self.paciente.pk}, 'ORDENRECEPCION'),
+        ):
+            with self.subTest(modalidad=modalidad):
+                cotizacion = cliente.get(reverse('calcular_precio_sesion'), {'modalidad': modalidad}).json()
+                self.assertEqual((cotizacion['subtotal'], cotizacion['comision'], cotizacion['total']), (131, 0, 131))
+                orden_paypal.return_value = {'id': orden}
+                respuesta = cliente.post(reverse('crear_orden_cita_paypal'), {
+                    'fecha': self.datos['fecha'], 'hora': self.datos['hora'], 'modalidad': modalidad,
+                    'tipo_servicio': 'individual', 'monto': '0.01', **extra,
+                })
+                self.assertEqual(respuesta.json().get('orden'), orden, respuesta.content)
+                monto = orden_paypal.call_args.args[2]['purchase_units'][0]['amount']
+                self.assertEqual(monto, {'currency_code': 'MXN', 'value': '131.00'})
+                self.assertEqual(str(PagoCitaPayPal.objects.get(orden=orden).monto), '131.00')
 
     @patch('core.views._notificar_cita_paciente')
     def test_recepcion_agenda_sin_anticipacion_minima(self, notificar):
