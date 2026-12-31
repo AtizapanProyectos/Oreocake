@@ -43,7 +43,7 @@
               El importe depende del servicio. El panel de TECTUM Beneficios muestra el total en MXN antes de pagar.
             {% else %}
               En México, la sesión individual cuesta {% for modalidad, cotizacion in precios_individual_hope.items %}${{ cotizacion.total|floatformat:"0u" }} MXN ({{ modalidad|lower }}){% if not forloop.last %} y {% endif %}{% endfor %}.
-              {% if precio_por_persona %}Pareja y familia cuestan ${{ precio_por_persona }} MXN por persona. Una sesión grupal cuesta ${{ precio_sesion_grupal }} MXN por persona.
+              {% if precio_por_persona %}Pareja y familia cuestan ${{ precio_por_persona }} MXN por persona, más una comisión de plataforma por la sesión. Una sesión grupal cuesta ${{ precio_sesion_grupal }} MXN por persona.
               {% else %}Las tarifas de referencia son $15 USD en Estados Unidos y Latinoamérica y €15 EUR en Europa.{% endif %}
               El panel muestra el total en MXN antes de pagar. Consulta con el equipo de atención para pagos internacionales.
             {% endif %}</p>

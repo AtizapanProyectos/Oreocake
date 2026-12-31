@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import Cita, CuestionarioRegistro, EventoAuditoria, PerfilPsicologo, PlanMensual, TratamientoPaciente
-from .tarifas_hope import PRECIO_PLAN_INDIVIDUAL_PREVIO, tarifas_individuales_vigentes
+from .tarifas_hope import SESIONES_POR_PLAN, cotizar_plan_mensual_hope
 
 
 class ErrorPlan(Exception):
@@ -51,27 +51,21 @@ def _paciente(request, datos):
 
 
 def _configuracion(datos):
-    from .views import TIPOS_SESION_VALIDOS, MODALIDADES_CITA_VALIDAS, calcular_precio_sesion
+    from .views import TIPOS_SESION_VALIDOS, MODALIDADES_CITA_VALIDAS
 
     servicio = datos.get('tipo_servicio', 'individual')
     modalidad = datos.get('modalidad', 'En línea')
     if servicio not in TIPOS_SESION_VALIDOS or modalidad not in MODALIDADES_CITA_VALIDAS:
         raise ErrorPlan('Selecciona un servicio y una modalidad válidos.')
-    integrantes = datos.get('integrantes_familia')
+    integrantes = None
     if servicio == 'familiar':
         try:
-            integrantes = int(integrantes)
+            integrantes = int(datos.get('integrantes_familia'))
             if not 2 <= integrantes <= 32767:
                 raise ValueError
         except (TypeError, ValueError):
             raise ErrorPlan('Indica al menos dos integrantes para terapia familiar.')
-    precio = calcular_precio_sesion(servicio, integrantes, modalidad=modalidad, convenio='hope')
-    if servicio == 'individual':
-        tarifa = tarifas_individuales_vigentes().get(modalidad)
-        monto = Decimal(tarifa['paquete'] if tarifa else PRECIO_PLAN_INDIVIDUAL_PREVIO)
-    else:
-        monto = Decimal(str(precio['total'])) * 4
-    return servicio, modalidad, precio['integrantes_familia'], monto
+    return servicio, modalidad, integrantes, cotizar_plan_mensual_hope(servicio, modalidad, integrantes)
 
 
 def _fechas(datos, recepcion=False):
@@ -166,9 +160,13 @@ def _terapeutas(paciente, servicio, modalidad):
 
 
 def _serializar(plan):
+    cotizacion = cotizar_plan_mensual_hope(plan.tipo_servicio, plan.modalidad, plan.integrantes_familia)
+    importe_vigente = plan.monto == cotizacion['total']
     return {
         'status': 'success', 'plan_id': plan.pk, 'clave': str(plan.clave),
         'estado': plan.estado, 'monto': str(plan.monto), 'origen': plan.origen,
+        'subtotal': cotizacion['subtotal'] if importe_vigente else None,
+        'comision': cotizacion['comision'] if importe_vigente else None,
         'tipo_servicio': plan.tipo_servicio, 'modalidad': plan.modalidad,
         'integrantes_familia': plan.integrantes_familia, 'vence': plan.vence.isoformat(),
         'citas': [dict(
@@ -200,7 +198,7 @@ def disponibilidad(request, recepcion=False):
 
     try:
         paciente = _paciente(request, request.GET)
-        servicio, modalidad, integrantes, monto = _configuracion(request.GET)
+        servicio, modalidad, integrantes, cotizacion = _configuracion(request.GET)
         from .views import _presencial_bloqueada, MENSAJE_PRESENCIAL_CONTACTA
         if modalidad == 'Presencial' and _presencial_bloqueada(paciente, servicio):
             raise ErrorPlan(MENSAJE_PRESENCIAL_CONTACTA)
@@ -236,7 +234,9 @@ def disponibilidad(request, recepcion=False):
         return JsonResponse({
             'aviso': aviso,
             'virtual_habilitada': psicologo_atiende_modalidad(asignado, 'En línea', paciente=paciente, tipo_sesion=servicio) if asignado else True,
-            'status': 'success', 'terapeutas': doctores, 'monto': str(monto), 'por_sesion': str(monto / 4),
+            'status': 'success', 'terapeutas': doctores, 'monto': str(cotizacion['total']),
+            'subtotal': cotizacion['subtotal'], 'comision': cotizacion['comision'],
+            'por_sesion': str(Decimal(cotizacion['total']) / SESIONES_POR_PLAN),
             'hoy': hoy.isoformat(), 'fecha_limite': limite.isoformat(),
             'modalidad_predeterminada': modalidad_predeterminada(paciente, servicio),
             'psicologo_asignado': {'id': asignado.pk, 'nombre': asignado.usuario.get_full_name() or asignado.usuario.username} if asignado else None,
@@ -266,7 +266,7 @@ def reservar(request, recepcion=False):
 
     try:
         paciente = _paciente(request, request.POST)
-        servicio, modalidad, integrantes, monto = _configuracion(request.POST)
+        servicio, modalidad, integrantes, cotizacion = _configuracion(request.POST)
         _reglas_paciente(request, paciente, modalidad, servicio)
         try:
             clave = UUID(request.POST.get('clave', ''))
@@ -319,7 +319,7 @@ def reservar(request, recepcion=False):
                 raise ErrorPlan('No hay un mismo terapeuta disponible para las cuatro fechas. Ajusta tus horarios.', 409)
             plan = PlanMensual.objects.create(
                 clave=clave, paciente=paciente, creado_por=request.user, tipo_servicio=servicio,
-                modalidad=modalidad, integrantes_familia=integrantes, monto=monto,
+                modalidad=modalidad, integrantes_familia=integrantes, monto=Decimal(cotizacion['total']),
                 origen='admin' if request.user.is_superuser else 'paypal', vence=timezone.now() + timedelta(minutes=15),
             )
             for fecha, hora in fechas:

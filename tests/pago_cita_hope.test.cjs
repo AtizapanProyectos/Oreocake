@@ -61,10 +61,15 @@ test('el panel muestra el desglose de la sesión suelta según la modalidad', ()
       return elementos.get(id);
     }},
     window: {tipoServicioAgendado: 'individual', modalidadSeleccionada: 'En línea'},
-    PRECIOS_CONFIG: {individual_hope: {
-      'En línea': {subtotal: 120, comision: 11, total: 131},
-      'Presencial': {subtotal: 150, comision: 0, total: 150},
-    }},
+    PRECIOS_CONFIG: {
+      individual_hope: {
+        'En línea': {subtotal: 120, comision: 11, total: 131},
+        'Presencial': {subtotal: 150, comision: 13, total: 163},
+      },
+      persona_hope: 120,
+      comision_fija_hope: '4.64',
+      proporcion_neta_hope: '0.95418',
+    },
   };
   runInNewContext(precios + '\nactualizarResumenPrecio();', sandbox);
   assert.match(elementos.get('precio-dinamico').innerHTML, /\$131\.00/);
@@ -72,6 +77,41 @@ test('el panel muestra el desglose de la sesión suelta según la modalidad', ()
   assert.match(elementos.get('desglose-precio').innerHTML, /\$11\.00 de comisión de plataforma/);
   sandbox.window.modalidadSeleccionada = 'Presencial';
   sandbox.actualizarResumenPrecio();
-  assert.match(elementos.get('precio-dinamico').innerHTML, /\$150\.00/);
-  assert.equal(elementos.get('desglose-precio').innerHTML, 'Precio final');
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$163\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$13\.00 de comisión de plataforma/);
+
+  sandbox.window.tipoServicioAgendado = 'pareja';
+  sandbox.window.integrantesFamilia = 5;
+  sandbox.actualizarResumenPrecio();
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$257\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$240\.00 de sesión/);
+
+  sandbox.window.tipoServicioAgendado = 'familiar';
+  sandbox.window.integrantesFamilia = 3;
+  sandbox.actualizarResumenPrecio();
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$383\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$23\.00 de comisión de plataforma/);
+});
+
+test('el plan muestra el subtotal de las cuatro sesiones y una sola comisión', () => {
+  const fuente = readFileSync('static/js/plan_mensual.js', 'utf8');
+  const precios = fuente.slice(fuente.indexOf('function mostrarPrecioPlan('),
+    fuente.indexOf('function presentarPlan('));
+  const elementos = new Map();
+  const sandbox = {
+    moneda: valor => '$' + Number(valor).toFixed(2) + ' MXN',
+    $(id) {
+      if (!elementos.has(id)) elementos.set(id, {});
+      return elementos.get(id);
+    },
+  };
+  runInNewContext(precios, sandbox);
+  sandbox.mostrarPrecioPlan({monto: '550.00', subtotal: 520, comision: 30});
+  assert.equal(elementos.get('total').textContent, '$550.00 MXN');
+  assert.match(elementos.get('por-sesion').textContent, /\$130\.00 MXN por sesión/);
+  assert.match(elementos.get('por-sesion').textContent, /\$520\.00 MXN de sesiones \+ \$30\.00 MXN/);
+
+  sandbox.mostrarPrecioPlan({monto: '520.00', subtotal: null, comision: null});
+  assert.equal(elementos.get('total').textContent, '$520.00 MXN');
+  assert.equal(elementos.get('por-sesion').textContent, '$130.00 MXN por sesión');
 });

@@ -50,13 +50,13 @@ class PagosRecepcionTests(TestCase):
         self.assertContains(panel, '$11.00 de comisión de plataforma')
         precios_panel = json.loads(panel.context['precios_config_json'])['individual_hope']
         self.assertEqual(precios_panel['En línea']['total'], 131)
-        self.assertEqual(precios_panel['Presencial']['total'], 150)
+        self.assertEqual(precios_panel['Presencial']['total'], 163)
 
         recepcion = {'paciente_id': self.paciente.pk}
         casos = (
             ('En línea', cliente_paciente, {}, 'ORDENPANEL', 120, 11, 131),
             ('En línea', self.client, recepcion, 'ORDENRECEPCION', 120, 11, 131),
-            ('Presencial', self.client, recepcion, 'ORDENPRESENCIAL', 150, 0, 150),
+            ('Presencial', self.client, recepcion, 'ORDENPRESENCIAL', 150, 13, 163),
         )
         for i, (modalidad, cliente, extra, orden, subtotal, comision, total) in enumerate(casos, 10):
             with self.subTest(modalidad=modalidad, orden=orden):
@@ -139,7 +139,8 @@ class PagosRecepcionTests(TestCase):
                 self.assertEqual(pago.cita.psicologo_id, self.doctor.pk)
                 cuerpo_paypal = crear.call_args.args[2]
                 self.assertNotIn('payment_source', cuerpo_paypal)
-                self.assertEqual(cuerpo_paypal['purchase_units'][0]['amount']['value'], f'{pago.monto:.2f}')
+                self.assertEqual(cuerpo_paypal['purchase_units'][0]['amount']['value'], '508.00')
+                self.assertEqual(str(pago.monto), '508.00')
 
                 with self.captureOnCommitCallbacks(execute=True) as callbacks:
                     for _ in range(2):

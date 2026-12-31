@@ -235,11 +235,19 @@
             fechaHoy = data.hoy; fechaLimite = data.fecha_limite;
             $('terapeuta').textContent = data.psicologo_asignado ? 'Tus horarios con ' + data.psicologo_asignado.nombre : 'Elegiremos un terapeuta disponible para tus cuatro fechas.';
             configCotizada = JSON.stringify(configuracion);
-            $('total').textContent = moneda(data.monto);
-            $('por-sesion').textContent = moneda(data.por_sesion) + ' por sesión';
+            mostrarPrecioPlan(data);
             if (!terapeutas.length) mensaje(data.aviso || (data.psicologo_asignado ? 'Tu terapeuta asignado no tiene horarios disponibles para esta modalidad. Contacta al equipo para revisar tus opciones.' : 'No hay horarios disponibles para esta modalidad por ahora.'), true);
         } catch (error) { if (version === generacion) mensaje(error.message, true); }
         finally { if (version === generacion) { espera(false); renderCalendario(); renderSeleccion(); } }
+    }
+    function mostrarPrecioPlan(data) {
+        $('total').textContent = moneda(data.monto);
+        if (data.comision > 0) {
+            $('por-sesion').textContent = moneda(data.subtotal / 4) + ' por sesión · '
+                + moneda(data.subtotal) + ' de sesiones + ' + moneda(data.comision) + ' de comisión de plataforma';
+        } else {
+            $('por-sesion').textContent = moneda(data.por_sesion ?? Number(data.monto) / 4) + ' por sesión';
+        }
     }
     function presentarPlan(data) {
         plan = data; clave = data.clave;
@@ -251,8 +259,7 @@
         $('integrantes-label').hidden = data.tipo_servicio !== 'familiar';
         $('config').hidden = true;
         $('sin-cobro').hidden = data.origen !== 'admin';
-        $('total').textContent = moneda(data.monto);
-        $('por-sesion').textContent = moneda(Number(data.monto) / 4) + ' por sesión';
+        mostrarPrecioPlan(data);
         $('cancelar-reserva').hidden = data.estado !== 'reservado';
         $('reintentar').hidden = !['reservado', 'procesando'].includes(data.estado);
         $('confirmar-recuperado').hidden = data.estado !== 'procesando' || !leer().referencia;

@@ -72,11 +72,28 @@ class PlanMensualTests(TestCase):
         notificar.assert_not_called()
 
     def test_precios_pareja_familiar(self):
-        for servicio, integrantes, esperado in [('pareja', '', '860'), ('familiar', '2', '860'), ('familiar', '4', '1720')]:
+        for servicio, integrantes, subtotal, comision in (
+            ('pareja', '', 960, 51), ('familiar', '2', 960, 51), ('familiar', '4', 1920, 98),
+        ):
             with self.subTest(servicio=servicio, integrantes=integrantes):
                 respuesta = self.client.get(reverse('plan_mensual_disponibilidad'), {'tipo_servicio': servicio, 'integrantes_familia': integrantes})
                 self.assertEqual(respuesta.status_code, 200)
-                self.assertEqual(Decimal(respuesta.json()['monto']), Decimal(esperado))
+                cotizacion = respuesta.json()
+                self.assertEqual(cotizacion['subtotal'], subtotal)
+                self.assertEqual(cotizacion['comision'], comision)
+                self.assertEqual(Decimal(cotizacion['monto']), Decimal(subtotal + comision))
+
+    def test_plan_individual_presencial_guarda_el_importe_de_una_sola_comision(self):
+        respuesta = self.reservar(modalidad='Presencial', monto='0.01').json()
+        self.assertEqual((respuesta['subtotal'], respuesta['comision'], Decimal(respuesta['monto'])), (520, 30, Decimal(550)))
+        plan = PlanMensual.objects.get()
+        self.assertEqual(plan.monto, Decimal(550))
+        self.assertEqual(plan.citas.count(), 4)
+
+        PlanMensual.objects.filter(pk=plan.pk).update(monto=520)
+        anterior = self.client.get(reverse('plan_mensual_estado'), {'plan_id': plan.pk}).json()
+        self.assertEqual(Decimal(anterior['monto']), Decimal(520))
+        self.assertIsNone(anterior['comision'])
 
     def test_fechas_invalidas_no_crean_plan(self):
         casos = [self.seleccion[:3], self.seleccion + self.seleccion[:1], [self.seleccion[0]] * 4,
