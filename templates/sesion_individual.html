@@ -782,7 +782,7 @@
                 <div class="icon-wrap"><i class="fas fa-tag"></i></div>
                 <div>
                     <div class="label">Costo accesible</div>
-                    <div class="value">${{ precio_individual_hope }} MXN</div>
+                    <div class="value">{% for modalidad, cotizacion in precios_individual_hope.items %}<div>${{ cotizacion.total|floatformat:"0u" }} MXN · {{ modalidad }}</div>{% endfor %}</div>
                 </div>
             </div>
         </div>

@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -35,8 +35,9 @@ class PagosRecepcionTests(TestCase):
         }
         self.client.force_login(self.recepcion)
 
+    @patch('core.tarifas_hope.VIGENCIA_TARIFAS', date(2000, 1, 1))
     @patch('core.pagos_paypal._orden')
-    def test_sesion_individual_mismo_precio_en_panel_recepcion_y_paypal(self, orden_paypal):
+    def test_precio_individual_por_modalidad_en_panel_recepcion_y_paypal(self, orden_paypal):
         ConsentimientoInformado.objects.create(
             paciente=self.paciente, nombre_firmante='Paciente', firma_base64='firma',
             archivo_pdf='consentimiento.pdf',
@@ -45,24 +46,32 @@ class PagosRecepcionTests(TestCase):
         cliente_paciente.force_login(self.paciente)
         panel = cliente_paciente.get(reverse('panel_generico'))
         self.assertContains(panel, '$131.00')
-        self.assertEqual(json.loads(panel.context['precios_config_json'])['individual_hope'], 131)
+        self.assertContains(panel, '$120.00 de sesión')
+        self.assertContains(panel, '$11.00 de comisión de plataforma')
+        precios_panel = json.loads(panel.context['precios_config_json'])['individual_hope']
+        self.assertEqual(precios_panel['En línea']['total'], 131)
+        self.assertEqual(precios_panel['Presencial']['total'], 150)
 
-        for modalidad, cliente, extra, orden in (
-            ('En línea', cliente_paciente, {}, 'ORDENPANEL'),
-            ('Presencial', self.client, {'paciente_id': self.paciente.pk}, 'ORDENRECEPCION'),
-        ):
-            with self.subTest(modalidad=modalidad):
+        recepcion = {'paciente_id': self.paciente.pk}
+        casos = (
+            ('En línea', cliente_paciente, {}, 'ORDENPANEL', 120, 11, 131),
+            ('En línea', self.client, recepcion, 'ORDENRECEPCION', 120, 11, 131),
+            ('Presencial', self.client, recepcion, 'ORDENPRESENCIAL', 150, 0, 150),
+        )
+        for i, (modalidad, cliente, extra, orden, subtotal, comision, total) in enumerate(casos, 10):
+            with self.subTest(modalidad=modalidad, orden=orden):
                 cotizacion = cliente.get(reverse('calcular_precio_sesion'), {'modalidad': modalidad}).json()
-                self.assertEqual((cotizacion['subtotal'], cotizacion['comision'], cotizacion['total']), (131, 0, 131))
+                self.assertEqual((cotizacion['subtotal'], cotizacion['comision'], cotizacion['total']),
+                                 (subtotal, comision, total))
                 orden_paypal.return_value = {'id': orden}
                 respuesta = cliente.post(reverse('crear_orden_cita_paypal'), {
-                    'fecha': self.datos['fecha'], 'hora': self.datos['hora'], 'modalidad': modalidad,
+                    'fecha': self.datos['fecha'], 'hora': f'{i}:00', 'modalidad': modalidad,
                     'tipo_servicio': 'individual', 'monto': '0.01', **extra,
                 })
                 self.assertEqual(respuesta.json().get('orden'), orden, respuesta.content)
                 monto = orden_paypal.call_args.args[2]['purchase_units'][0]['amount']
-                self.assertEqual(monto, {'currency_code': 'MXN', 'value': '131.00'})
-                self.assertEqual(str(PagoCitaPayPal.objects.get(orden=orden).monto), '131.00')
+                self.assertEqual(monto, {'currency_code': 'MXN', 'value': f'{total:.2f}'})
+                self.assertEqual(str(PagoCitaPayPal.objects.get(orden=orden).monto), f'{total:.2f}')
 
     @patch('core.views._notificar_cita_paciente')
     def test_recepcion_agenda_sin_anticipacion_minima(self, notificar):
