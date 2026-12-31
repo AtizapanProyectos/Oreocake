@@ -74,7 +74,9 @@ from .models import *
 from . import puente
 from .cuestionario_data import CUESTIONARIO_CLINICO, CUESTIONARIO_HOPE
 from .tarifas_hope import (
-    PRECIO_POR_PERSONA, PRECIO_SESION_GRUPAL, VIGENCIA_TARIFAS, precio_por_persona_vigente, tarifas_individuales_vigentes,
+    COMISION_SESION_INDIVIDUAL_EN_LINEA_HOPE, PRECIO_POR_PERSONA, PRECIO_SESION_GRUPAL,
+    PRECIO_SESION_INDIVIDUAL_EN_LINEA_HOPE, VIGENCIA_TARIFAS,
+    precio_por_persona_vigente, tarifas_individuales_vigentes,
 )
 from .ipp import (IDS_INICIALES, VERSION_INICIAL, VERSION_SEGUIMIENTO,
                   es_primera_sesion, evaluacion_completa, indice_ipp_nuevo, normalizar_ipp)
@@ -333,7 +335,10 @@ def calcular_precio_sesion(tipo_sesion, integrantes_familia=None, *, convenio=No
         subtotal = base
 
     tarifas_hope = tarifas_individuales_vigentes() if convenio == 'hope' else {}
-    if tarifas_hope and modalidad in tarifas_hope:
+    if convenio == 'hope' and tipo_sesion == 'individual' and modalidad == 'En línea':
+        subtotal = PRECIO_SESION_INDIVIDUAL_EN_LINEA_HOPE
+        comision = COMISION_SESION_INDIVIDUAL_EN_LINEA_HOPE
+    elif modalidad in tarifas_hope:
         if tipo_sesion == 'individual':
             subtotal = tarifas_hope[modalidad]['sesion']
         else:
@@ -350,6 +355,14 @@ def calcular_precio_sesion(tipo_sesion, integrantes_familia=None, *, convenio=No
         'comision': comision,
         'total': total,
     }
+
+
+def _precios_sesion_individual_hope():
+    return {
+        modalidad: calcular_precio_sesion('individual', convenio='hope', modalidad=modalidad)
+        for modalidad in MODALIDADES_CITA_VALIDAS
+    }
+
 
 from datetime import datetime, timedelta, time, date
 from collections import defaultdict
@@ -926,7 +939,7 @@ def inicio(request):
         'cuestionario_json': json.dumps(CUESTIONARIO_HOPE),
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'articulos_prensa': articulos,
-        'tarifas_individuales': tarifas_individuales_vigentes(),
+        'precios_individual_hope': _precios_sesion_individual_hope(),
         'precio_por_persona': precio_por_persona_vigente(),
         'precio_sesion_grupal': PRECIO_SESION_GRUPAL,
         'menciones_medios': MencionMedios.objects.filter(publicado=True, fecha_publicacion__lte=timezone.localdate()),
@@ -1543,6 +1556,8 @@ def panel_generico(request):
                   pdf_enviado=Exists(reportes_paciente.filter(correo_enviado=True)))
         .order_by('-fecha', '-hora', '-pk')[:10])
 
+    precios_individual_hope = {} if (es_beneficios or es_usuario_tectum) else _precios_sesion_individual_hope()
+    precio_individual_en_linea = precios_individual_hope.get('En línea', {})
     respuesta = render(request, plantilla_panel, {
         'dias_disponibles_json': dias_json,
         'virtual_restringida': (_virtual_presencial_restringida(psicologo_inicial, 'En línea')
@@ -1579,6 +1594,8 @@ def panel_generico(request):
         # (solo HOPE; TECTUM In-House no paga y Beneficios usa su propio template)
         'transferencia_habilitada': (not es_beneficios and not es_usuario_tectum and ConfigTransferencia.esta_habilitado_para(request.user)),
         'tarifas_individuales': tarifas_individuales_vigentes() if not (es_beneficios or es_usuario_tectum) else {},
+        'precios_individual_hope': precios_individual_hope,
+        'precio_individual_en_linea': precio_individual_en_linea,
         'precio_por_persona': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
         # 🔥 NUEVO: se manda al frontend para que el resumen de costos en
         # tiempo real (JS) use exactamente los mismos números que el backend.
@@ -1587,7 +1604,7 @@ def panel_generico(request):
             'comision_pct': {'individual': 0, 'pareja': 0, 'familiar': 0} if es_usuario_tectum else COMISION_PORCENTAJE_SESION,
             'incremento_integrante_familiar': 0 if es_usuario_tectum else INCREMENTO_POR_INTEGRANTE_FAMILIAR,
             'min_integrantes_familiar': MIN_INTEGRANTES_FAMILIAR,
-            'individual_hope': tarifas_individuales_vigentes() if not (es_beneficios or es_usuario_tectum) else {},
+            'individual_hope': precios_individual_hope,
             'persona_hope': precio_por_persona_vigente() if not (es_beneficios or es_usuario_tectum) else None,
         }),
     })
@@ -4593,7 +4610,7 @@ def sesion_individual(request):
         'paypal_client_id': settings.PAYPAL_CLIENT_ID,
         'es_tectum': es_tectum,
         'es_usuario_tectum': es_tectum,
-        'tarifas_individuales': tarifas_individuales_vigentes() if not es_tectum else {},
+        'precios_individual_hope': _precios_sesion_individual_hope() if not es_tectum else {},
     }
 
     if es_tectum:

@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import Cita, CuestionarioRegistro, EventoAuditoria, PerfilPsicologo, PlanMensual, TratamientoPaciente
-from .tarifas_hope import tarifas_individuales_vigentes
+from .tarifas_hope import PRECIO_PLAN_INDIVIDUAL_PREVIO, tarifas_individuales_vigentes
 
 
 class ErrorPlan(Exception):
@@ -66,8 +66,11 @@ def _configuracion(datos):
         except (TypeError, ValueError):
             raise ErrorPlan('Indica al menos dos integrantes para terapia familiar.')
     precio = calcular_precio_sesion(servicio, integrantes, modalidad=modalidad, convenio='hope')
-    tarifa = tarifas_individuales_vigentes().get(modalidad) if servicio == 'individual' else None
-    monto = Decimal(tarifa['paquete']) if tarifa else Decimal(str(precio['total'])) * 4
+    if servicio == 'individual':
+        tarifa = tarifas_individuales_vigentes().get(modalidad)
+        monto = Decimal(tarifa['paquete'] if tarifa else PRECIO_PLAN_INDIVIDUAL_PREVIO)
+    else:
+        monto = Decimal(str(precio['total'])) * 4
     return servicio, modalidad, precio['integrantes_familia'], monto
 
 

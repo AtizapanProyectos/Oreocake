@@ -912,8 +912,8 @@ function mostrarErrorCita(mensaje, opts) {
                         <i class="fas fa-user"></i>
                     </div>
                     <h3 class="serv-title">Terapia Individual</h3>
-                    {% if tarifas_individuales %}
-                    <p class="serv-price">{% for modalidad, tarifa in tarifas_individuales.items %}<span class="serv-curr">{{ modalidad }}</span> ${{ tarifa.sesion }} <span class="serv-curr">MXN</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+                    {% if precios_individual_hope %}
+                    <p class="serv-price">{% for modalidad, cotizacion in precios_individual_hope.items %}<span class="serv-curr">{{ modalidad }}</span> ${{ cotizacion.total|floatformat:"0u" }} <span class="serv-curr">MXN</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
                     {% else %}
                     <p class="serv-price">$100 <span class="serv-curr">MXN</span></p>
                     {% endif %}
@@ -982,7 +982,7 @@ function mostrarErrorCita(mensaje, opts) {
                         Terapia Individual
                     </span>
                     <span id="wizard-service-price" style="font-weight: 800; font-size: 16px; color: var(--text-main); font-family: var(--font-headings);">
-                        $100.00 MXN
+                        ${{ precio_individual_en_linea.total|default:100|floatformat:"2u" }} MXN
                     </span>
                 </div>
                 <button type="button" onclick="scrollHaciaServicios()" style="background: none; border: none; color: var(--c-teal); font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: underline; display: flex; align-items: center; gap: 6px;">
@@ -1073,10 +1073,14 @@ function mostrarErrorCita(mensaje, opts) {
                         <p style="text-transform: uppercase; letter-spacing: 2px; font-size: 12px; color: #9ca3af; margin-bottom: 10px; font-weight: 700;">Total a pagar</p>
 
                         <h3 id="precio-dinamico" style="font-size: 42px; margin-bottom: 2px; color: var(--text-main); font-weight: 800; font-family: var(--font-headings);">
-                            $100.00 <span style="font-size: 16px;">MXN</span>
+                            ${{ precio_individual_en_linea.total|default:100|floatformat:"2u" }} <span style="font-size: 16px;">MXN</span>
                         </h3>
                         <p id="desglose-precio" style="font-size: 13px; color: var(--text-muted); margin-bottom: 8px;">
+                            {% if precio_individual_en_linea %}
+                            ${{ precio_individual_en_linea.subtotal|floatformat:"2u" }} de sesión + <span style="color: var(--c-orange); font-weight: 600;">${{ precio_individual_en_linea.comision|floatformat:"2u" }} de comisión de plataforma</span>
+                            {% else %}
                             +<span style="color: var(--c-orange); font-weight: 600;">$10.00 comisión</span>
+                            {% endif %}
                         </p>
                         <p id="desc-dinamica" style="color: var(--text-main); font-weight: 500; margin-bottom: 25px;">
                             Consulta Psicológica Online Individual
@@ -1927,8 +1931,8 @@ function aplicarLimiteReagendar() {
 }
 
 function calcularPrecioFrontend(tipo, integrantes) {
-    const tarifa = tipo === 'individual' && PRECIOS_CONFIG.individual_hope?.[window.modalidadSeleccionada || 'En línea'];
-    if (tarifa) return { subtotal: tarifa.sesion, comision: 0, total: tarifa.sesion };
+    const tarifa = PRECIOS_CONFIG.individual_hope?.[window.modalidadSeleccionada || 'En línea'];
+    if (tipo === 'individual' && tarifa) return tarifa;
     if (PRECIOS_CONFIG.persona_hope && (tipo === 'pareja' || tipo === 'familiar')) {
         const personas = tipo === 'pareja' ? 2 : Math.max(Number(integrantes) || 2, 2);
         const total = PRECIOS_CONFIG.persona_hope * personas;
@@ -1949,14 +1953,16 @@ function calcularPrecioFrontend(tipo, integrantes) {
 
 function actualizarResumenPrecio() {
     const tipo = window.tipoServicioAgendado || 'individual';
-    const { comision, total } = calcularPrecioFrontend(tipo, window.integrantesFamilia);
+    const { subtotal, comision, total } = calcularPrecioFrontend(tipo, window.integrantesFamilia);
 
     if (PRECIOS_CONFIG.es_tectum || total === 0) {
         document.getElementById('precio-dinamico').innerHTML = `$0.00 <span style="font-size: 16px;">MXN</span>`;
         document.getElementById('desglose-precio').innerHTML = `<span style="color: #0284c7; font-weight: 800; background: #e0f2fe; padding: 4px 12px; border-radius: 8px; display: inline-block;"><i class="fas fa-shield-alt"></i> 100% Cubierto por Convenio TECTUM</span>`;
     } else {
         document.getElementById('precio-dinamico').innerHTML = `$${total.toFixed(2)} <span style="font-size: 16px;">MXN</span>`;
-        document.getElementById('desglose-precio').innerHTML = comision ? `+ <span style="color: var(--c-orange); font-weight: 600;">$${comision.toFixed(2)} de comisión</span>` : 'Precio final';
+        document.getElementById('desglose-precio').innerHTML = comision
+            ? `$${subtotal.toFixed(2)} de sesión + <span style="color: var(--c-orange); font-weight: 600;">$${comision.toFixed(2)} de comisión de plataforma</span>`
+            : 'Precio final';
     }
 
     const esPresencial = window.modalidadSeleccionada === 'Presencial';

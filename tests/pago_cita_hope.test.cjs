@@ -50,3 +50,28 @@ test('el panel de HOPE reserva y confirma PayPal mediante el servidor', async ()
   assert.ok(solicitudes.every(s => s[2] === 'csrf-prueba'));
   assert.equal(elementos.get('btn-descargar-pase-exito').href, '/pase-prueba/');
 });
+
+test('el panel muestra el desglose de la sesión suelta según la modalidad', () => {
+  const precios = plantilla.slice(plantilla.indexOf('function calcularPrecioFrontend('),
+    plantilla.indexOf('function confirmarCitaTectum()'));
+  const elementos = new Map();
+  const sandbox = {
+    document: {getElementById(id) {
+      if (!elementos.has(id)) elementos.set(id, {});
+      return elementos.get(id);
+    }},
+    window: {tipoServicioAgendado: 'individual', modalidadSeleccionada: 'En línea'},
+    PRECIOS_CONFIG: {individual_hope: {
+      'En línea': {subtotal: 120, comision: 11, total: 131},
+      'Presencial': {subtotal: 150, comision: 0, total: 150},
+    }},
+  };
+  runInNewContext(precios + '\nactualizarResumenPrecio();', sandbox);
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$131\.00/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$120\.00 de sesión/);
+  assert.match(elementos.get('desglose-precio').innerHTML, /\$11\.00 de comisión de plataforma/);
+  sandbox.window.modalidadSeleccionada = 'Presencial';
+  sandbox.actualizarResumenPrecio();
+  assert.match(elementos.get('precio-dinamico').innerHTML, /\$150\.00/);
+  assert.equal(elementos.get('desglose-precio').innerHTML, 'Precio final');
+});

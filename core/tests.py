@@ -570,7 +570,7 @@ class AgendamientoSeguroTests(TestCase):
         self.assertEqual(self.client.post(crear_url, self.datos).json()['orden'], 'ORDEN1')
         crear.assert_called_once()
         pago = PagoCitaPayPal.objects.get()
-        self.assertEqual(str(pago.monto), '110.00')
+        self.assertEqual(str(pago.monto), '131.00')
         self.assertEqual(pago.cita.estado, 'Pendiente')
         self.assertEqual(pago.cita.psicologo_id, self.doctor.pk)
 
